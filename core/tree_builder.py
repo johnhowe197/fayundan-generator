@@ -74,6 +74,15 @@ def _norm_id(val) -> str:
     return s
 
 
+def _norm_method_code(value) -> str:
+    """规范化发运方式代码：取首字母，'B-打捆'→'B'，非 A/B/C/D 原样返回（A3）"""
+    s = _safe_cell_text(value)
+    if not s:
+        return ''
+    first = s[0].upper()
+    return first if first in ('A', 'B', 'C', 'D') else s
+
+
 class TreeBuilder:
     """BOM树结构构建器"""
 
@@ -87,6 +96,21 @@ class TreeBuilder:
         self.structure_issues: List[str] = []
         # 配置加载时未匹配的配置行提示（A6）
         self.config_load_warnings: List[str] = []
+
+    def _reset_derived_state(self):
+        """重置建树派生状态（A2）
+
+        每次建树前清空上一棵树留下的节点、根节点与校验结果，
+        避免无根数据静默沿用旧 root 导致预览/导出混入旧项目数据。
+        注意：不重置 BOMNode._next_uid，uid 需跨树保持全局唯一。
+        """
+        self.nodes.clear()
+        self.all_nodes.clear()
+        self.root = None
+        self.orphan_nodes = []
+        self.structure_issues = []
+        self.config_load_warnings = []
+        self.project_id = ""
 
     def build_from_dataframe(self, df: pd.DataFrame) -> BOMNode:
         """
@@ -109,9 +133,8 @@ class TreeBuilder:
         映射。通过 DataFrame 中每行的 level 信息，找到父节点所在行的 level
         （即 child_level - 1），从而精确定位父节点的 grandparent。
         """
-        # 清空现有数据
-        self.nodes.clear()
-        self.all_nodes.clear()
+        # 清空上一棵树的派生状态（A2：禁止沿用旧 root/孤儿/校验结果）
+        self._reset_derived_state()
 
         # 获取项目编号
         if '项目编号' in df.columns:
@@ -165,7 +188,11 @@ class TreeBuilder:
                 weight=float(row.get('子物料净重', 0)),
                 level=child_level,
                 expand_status='是' if child_level == 0 else '否',  # 顶级节点默认展开
-                seq_no=float(row.get('序号', 0)) if pd.notna(row.get('序号')) and str(row.get('序号', '')).strip() != '' else 0
+                seq_no=float(row.get('序号', 0)) if pd.notna(row.get('序号')) and str(row.get('序号', '')).strip() != '' else 0,
+                # A3：导入时映射 ERP 自带的发运配置列（不自动补 98→B/99→C）
+                shipping_entity=_norm_entity_code(row.get('发运主体', '')),
+                shipping_method=_norm_method_code(row.get('发运方式', '')),
+                remark=_safe_str(row.get('备注', ''))
             )
 
             # 使用全局唯一 ID 作为 key（避免同物料不同实例的 key 冲突）
@@ -212,11 +239,11 @@ class TreeBuilder:
             if node.children:
                 node.children.sort(key=lambda n: n.seq_no)
 
-        # 找到根节点（level=0 或没有父节点的节点）
-        for node in self.all_nodes:
-            if node.level == 0 or not node.parent_id:
-                self.root = node
-                break
+        # 找到根节点（level=0 或没有父节点的节点），多根时保持“取第一个”
+        self.root = next(
+            (n for n in self.all_nodes if n.level == 0 or not n.parent_id),
+            None
+        )
 
         # 建树完成后自顶向下统一重算最终数量，消除对输入行序的依赖：
         # 若 BOM 非拓扑序（子节点行排在父节点前），挂载时父节点最终数量尚未乘上
@@ -226,6 +253,13 @@ class TreeBuilder:
 
         # 建树后立即做结构校验（A2-1）：仅检测、不改动挂载算法
         self.validate_structure()
+
+        # A2：无根数据必须明确报错，绝不返回上一棵树的根
+        if self.root is None:
+            raise ValueError(
+                "BOM数据中找不到顶级节点（level=0 或父物料号为空），"
+                "请检查ERP导出的层级/父物料号后重新导入。"
+            )
 
         return self.root
 

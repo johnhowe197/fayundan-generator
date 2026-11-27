@@ -566,13 +566,17 @@ class BOMParser:
         # 11. 删除子物料号为空的行
         df_cleaned = df_cleaned[df_cleaned['子物料号'].notna()]
 
-        # 12. 重新排列列顺序
-        column_order = ['项目编号', '子物料号', '父物料号', '图号', '规格', '名称', '数量', '子物料净重', '是否展开', 'level', '序号']
-        for col in column_order:
+        # 12. 重新排列列顺序：固定列前置，其余列（备注/发运主体/发运方式及
+        # ERP 扩展列）原样保留，不再截断（A3）
+        fixed_columns = [
+            '项目编号', '子物料号', '父物料号', '图号', '规格', '名称',
+            '数量', '子物料净重', '是否展开', 'level', '序号'
+        ]
+        for col in fixed_columns:
             if col not in df_cleaned.columns:
                 df_cleaned[col] = ''
-
-        df_cleaned = df_cleaned[column_order]
+        preserved_columns = [c for c in df_cleaned.columns if c not in fixed_columns]
+        df_cleaned = df_cleaned[fixed_columns + preserved_columns]
 
         return df_cleaned
 

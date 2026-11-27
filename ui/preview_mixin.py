@@ -72,13 +72,23 @@ class PreviewMixin:
                                    if self._is_node_hidden(n)])
 
                 self.update_status_bar()
-                self.statusBar().showMessage('计算完成！')
+            # A1：读取取整汇总报告（无小数用量时为空），状态栏常驻提示
+            report = getattr(self.calculator, 'rounding_report', None)
+            rounding_msg = ''
+            if report:
+                rounding_msg = (
+                    f"数量取整：{report['affected_rows']} 条记录存在小数用量，"
+                    "已按四舍五入取整；总重仍按未取整用量计算。"
+                )
+            self.statusBar().showMessage(
+                '计算完成！' + (f' {rounding_msg}' if rounding_msg else ''))
             if not silent:
                 QMessageBox.information(self, '成功',
                     f'计算完成！\n\n'
                     f'共 {len(self.current_shipping_order)} 条发运记录\n'
                     f'可见节点: {visible_count} 个\n'
-                    f'已隐藏节点: {hidden_count} 个（不参与计算）')
+                    f'已隐藏节点: {hidden_count} 个（不参与计算）'
+                    + (f'\n\n{rounding_msg}' if rounding_msg else ''))
         except Exception as e:
             # 计算失败：清空结果与预览表格/统计，避免导出失败前的旧数据
             self.current_shipping_order = None

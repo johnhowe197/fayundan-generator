@@ -9,6 +9,7 @@ from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QColor, QPalette
 
 from models.bom_node import BOMNode, ExpandStatus
+from utils.helpers import format_quantity
 
 
 class TreeMixin:
@@ -96,9 +97,8 @@ class TreeMixin:
         item.setText(2, node.name)
         item.setText(3, node.drawing_no)
         item.setText(4, node.specification)
-        # 数量显示为整数
-        qty = int(node.quantity) if node.quantity == int(node.quantity) else node.quantity
-        item.setText(5, str(qty))
+        # 数量安全格式化：整数不带 .0，空数量（NaN）显示为空串而非崩溃（A4）
+        item.setText(5, format_quantity(node.quantity))
         item.setText(6, node.expand_status)
         # 发运主体/发运方式/备注
         item.setText(7, self._get_entity_display_name(node.shipping_entity) if node.shipping_entity else '')

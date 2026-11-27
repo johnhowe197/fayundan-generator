@@ -10,6 +10,7 @@ from PyQt5.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout,
 from PyQt5.QtCore import Qt
 
 from models.bom_node import BOMNode, get_entity_name
+from utils.helpers import format_quantity
 
 
 class ConfigDialog(QDialog):
@@ -45,9 +46,9 @@ class ConfigDialog(QDialog):
         lbl_name = QLabel(self.node.name)
         info_layout.addRow('名称:', lbl_name)
 
-        # 数量信息
-        info_layout.addRow('自身数量:', QLabel(str(self.node.quantity)))
-        info_layout.addRow('最终数量:', QLabel(str(self.node.final_quantity)))
+        # 数量信息（A4：空数量显示为空串，避免显示 nan）
+        info_layout.addRow('自身数量:', QLabel(format_quantity(self.node.quantity)))
+        info_layout.addRow('最终数量:', QLabel(format_quantity(self.node.final_quantity)))
 
         info_group.setLayout(info_layout)
         main_layout.addWidget(info_group)

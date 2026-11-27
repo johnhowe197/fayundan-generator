@@ -6,6 +6,7 @@
 
 import os
 import sys
+import math
 import shutil
 from pathlib import Path
 from typing import Optional
@@ -114,6 +115,24 @@ def ensure_dir(dir_path: Path) -> Path:
     """
     dir_path.mkdir(parents=True, exist_ok=True)
     return dir_path
+
+
+def format_quantity(value) -> str:
+    """安全格式化数量，供 UI 显示使用（A4）
+
+    None/NaN/inf 返回空串（解析层保留的空数量交由计算引擎 fail-loud，
+    UI 刷新阶段绝不能把 NaN 交给 int() 导致崩溃）；
+    整数值不带 .0，小数用 %g 紧凑显示。
+    """
+    if value is None:
+        return ''
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if math.isnan(f) or math.isinf(f):
+        return ''
+    return str(int(f)) if f.is_integer() else f'{f:g}'
 
 
 def format_number(num: float, decimals: int = 2) -> str:

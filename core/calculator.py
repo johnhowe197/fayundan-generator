@@ -5,10 +5,23 @@
 """
 
 import pandas as pd
+from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Dict
 
 from models.bom_node import BOMNode
 from core.entity_config import EntityConfigManager
+
+
+def _round_half_up_int(value) -> int:
+    """按四舍五入（ROUND_HALF_UP）取整为整数
+
+    取代 pandas/numpy 的银行家舍入：0.5→1、2.5→3、3.5→4（而非 0/2/4）。
+    非有限值（NaN/inf）无法取整，抛出中文错误（计算前 aggregate() 已有空数量守卫）。
+    """
+    d = Decimal(str(value))
+    if not d.is_finite():
+        raise ValueError(f"无法取整的非有限数量：{value!r}")
+    return int(d.quantize(Decimal('1'), rounding=ROUND_HALF_UP))
 
 
 class ShippingCalculator:
@@ -22,6 +35,8 @@ class ShippingCalculator:
             tree_builder: 树结构构建器
         """
         self.tree_builder = tree_builder
+        # 数量取整汇总报告（A1）：受影响行数、总偏差、最大绝对偏差；无差异时为 None
+        self.rounding_report = None
 
     def calculate(self) -> pd.DataFrame:
         """
@@ -109,6 +124,9 @@ class ShippingCalculator:
         Returns:
             发运单DataFrame
         """
+        # 入口先清空上一次取整报告，保证空结果早退时不残留旧提示
+        self.rounding_report = None
+
         # 1. 计算
         df = self.calculate()
 
@@ -125,7 +143,20 @@ class ShippingCalculator:
         aggregated['序号'] = range(1, len(aggregated) + 1)
 
         # 4. 格式化数字（NaN 守卫已在 aggregate() 聚合前完成，此处可安全取整）
-        aggregated['数量'] = aggregated['数量'].round(0).astype(int)
+        # A1：数量改用 Decimal ROUND_HALF_UP 取整并记录差异；
+        # 总重仍按未取整的逐行 total_weight 求和、此处仅做 2 位小数显示舍入，
+        # 不用取整后的数量 × 净重重算。
+        raw_qty = aggregated['数量'].astype(float)
+        rounded_qty = raw_qty.map(_round_half_up_int)
+        diff = (raw_qty - rounded_qty).abs()
+        affected = int((diff > 1e-9).sum())
+        if affected:
+            self.rounding_report = {
+                'affected_rows': affected,
+                'total_delta': float((rounded_qty - raw_qty).sum()),
+                'max_abs_delta': float(diff.max()),
+            }
+        aggregated['数量'] = rounded_qty.astype('int64')
         aggregated['净重'] = aggregated['净重'].round(4)
         aggregated['总重'] = aggregated['总重'].round(2)
 

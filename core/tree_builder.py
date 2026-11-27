@@ -83,6 +83,28 @@ def _norm_method_code(value) -> str:
     return first if first in ('A', 'B', 'C', 'D') else s
 
 
+CONFIG_COLUMNS = [
+    '项目编号', '父物料号', '物料号', '名称', '是否展开',
+    '发运主体', '发运方式', '备注', 'uid',
+]
+
+
+def _parse_uid(value) -> Optional[int]:
+    """解析配置中的 uid：空值/NaN/'nan' → None；'123'/'123.0' → 123"""
+    if value is None:
+        return None
+    try:
+        if pd.isna(value):
+            return None
+    except (TypeError, ValueError):
+        pass
+    s = str(value).strip()
+    if s == '' or s.lower() in ('nan', 'none', 'null'):
+        return None
+    m = re.fullmatch(r'(\d+)(?:\.0+)?', s)
+    return int(m.group(1)) if m else None
+
+
 class TreeBuilder:
     """BOM树结构构建器"""
 
@@ -414,31 +436,69 @@ class TreeBuilder:
             raise ValueError(f"不支持的文件格式: {file_path.suffix}")
 
         self.config_load_warnings = []
+        has_uid = 'uid' in config_df.columns
 
-        # 构建 (规范化父号, 规范化物料号) -> 节点实例列表。
+        # uid -> 节点（uid 由 BOMNode 保证全局唯一）
+        by_uid = {node.uid: node for node in self.all_nodes}
+
+        # 构建 (规范化父号, 规范化物料号) -> 节点实例列表（旧回退路径）。
         # 同一父下同物料可能有多个实例（拆分物料），按配置行出现顺序消费第 n 个，
         # 不再命中第一个就 break（A6）。
         node_index: Dict[tuple, List[BOMNode]] = {}
         for node in self.all_nodes:
             key = (_norm_id(node.parent_id), _norm_id(node.material_id))
             node_index.setdefault(key, []).append(node)
+
         consumed: Dict[tuple, int] = {}
+        matched_uids = set()
 
         # 应用配置
         for _, row in config_df.iterrows():
             parent_id = _norm_id(row.get('父物料号', ''))
             material_id = _norm_id(row.get('物料号', ''))
             key = (parent_id, material_id)
+            raw_uid = row.get('uid') if has_uid else None
+            uid = _parse_uid(raw_uid) if has_uid else None
 
-            candidates = node_index.get(key, [])
-            idx = consumed.get(key, 0)
-            if idx >= len(candidates):
+            node = None
+
+            # 1) 优先 uid：必须同时满足父/物料一致，防止跨进程 uid 碰撞误写
+            if uid is not None:
+                candidate = by_uid.get(uid)
+                if (candidate is not None
+                        and _norm_id(candidate.parent_id) == parent_id
+                        and _norm_id(candidate.material_id) == material_id):
+                    node = candidate
+                    if uid in matched_uids:
+                        self.config_load_warnings.append(
+                            f'配置行 uid={uid} 重复，后行覆盖前行'
+                            f'（物料号={material_id or "（空）"}）')
+                    matched_uids.add(uid)
+
+            # 2) 回退：旧文件无 uid / uid 未命中时，按 (父,物料) 行序消费
+            if node is None:
+                candidates = node_index.get(key, [])
+                idx = consumed.get(key, 0)
+                # 跳过已被 uid 精确匹配的实例，避免同一节点被重复写入
+                while idx < len(candidates) and candidates[idx].uid in matched_uids:
+                    idx += 1
+                if idx < len(candidates):
+                    node = candidates[idx]
+                    consumed[key] = idx + 1
+
+            # 3) 两种方式都失败才告警；uid 未命中本身不是配置错误
+            if node is None:
+                if uid is not None:
+                    hint = f'（uid={uid} 未命中，按父/物料回退也未命中）'
+                elif has_uid and _safe_cell_text(raw_uid):
+                    hint = (f'（uid={_safe_cell_text(raw_uid)} 无法解析，'
+                            '按父/物料回退也未命中）')
+                else:
+                    hint = ''
                 self.config_load_warnings.append(
-                    f'未匹配到节点：父物料号={parent_id or "（空）"}，物料号={material_id or "（空）"}'
-                )
+                    f'未匹配到节点：父物料号={parent_id or "（空）"}，'
+                    f'物料号={material_id or "（空）"}{hint}')
                 continue
-            node = candidates[idx]
-            consumed[key] = idx + 1
 
             # 更新配置：空单元格不再被写成 'nan'（A5）
             if '是否展开' in row:
@@ -462,20 +522,32 @@ class TreeBuilder:
         config_data = []
 
         for node in self.all_nodes:
-            # 只保存有配置的节点
-            if node.shipping_entity or node.shipping_method or node.expand_status == '否':
-                config_data.append({
-                    '项目编号': node.project_id,
-                    '父物料号': node.parent_id,
-                    '物料号': node.material_id,
-                    '名称': node.name,
-                    '是否展开': node.expand_status,
-                    '发运主体': node.shipping_entity,
-                    '发运方式': node.shipping_method,
-                    '备注': node.remark
-                })
+            # B7：只保存实际配置过的节点。未改动时的默认展开状态与
+            # build_from_dataframe 初始化一致：顶级 '是'，其余 '否'
+            default_expand = '是' if node.level == 0 else '否'
+            has_config = bool(
+                _safe_cell_text(node.shipping_entity)
+                or _safe_cell_text(node.shipping_method)
+                or _safe_cell_text(node.remark)
+                or node.expand_status != default_expand
+            )
+            if not has_config:
+                continue
 
-        df = pd.DataFrame(config_data)
+            config_data.append({
+                '项目编号': node.project_id,
+                '父物料号': node.parent_id,
+                '物料号': node.material_id,
+                '名称': node.name,
+                '是否展开': node.expand_status,
+                '发运主体': node.shipping_entity,
+                '发运方式': node.shipping_method,
+                '备注': node.remark,
+                'uid': node.uid,
+            })
+
+        # 固定列：即使 0 行也写出表头，保证可被 pandas 正常读回
+        df = pd.DataFrame(config_data, columns=CONFIG_COLUMNS)
 
         file_path = Path(config_file)
         if file_path.suffix.lower() == '.csv':

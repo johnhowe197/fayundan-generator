@@ -31,31 +31,38 @@ class PreviewMixin:
         if message:
             self.statusBar().showMessage('配置已变更，请重新计算')
 
-    def calculate(self, silent: bool = False):
+    def calculate(self, silent: bool = False) -> bool:
         """执行计算
 
         Args:
             silent: 静默模式。为 True 时不弹"计算完成"提示（供加载进度后自动重算）
+
+        Returns:
+            bool: 计算成功返回 True；无数据、用户取消或计算失败返回 False
         """
         if not self.tree_builder.root:
             QMessageBox.warning(self, '警告', '请先导入BOM数据！')
-            return
+            return False
 
-        # A2-1：存在未挂载节点时，计算前确认（默认否），避免静默产出漏项发运单
+        # B1：按 validate_structure() 的全部问题确认（不止孤儿），避免多顶级等
+        # 结构异常在没有孤儿时被静默忽略，产出漏项发运单
         issues = self.tree_builder.validate_structure()
-        if self.tree_builder.orphan_nodes:
-            detail = '\n'.join(f'• {item}' for item in issues[:3])
+        if issues:
+            detail = '\n'.join(f'• {item}' for item in issues[:5])
+            if len(issues) > 5:
+                detail += f'\n… 还有 {len(issues) - 5} 条'
             reply = QMessageBox.question(
                 self, '结构异常',
-                f'检测到 {len(self.tree_builder.orphan_nodes)} 个未挂载节点，'
-                '它们不会参与本次计算。\n\n'
+                f'检测到 {len(issues)} 项 BOM 结构问题，'
+                '相关节点/子树不会参与本次计算：\n\n'
                 f'{detail}\n\n'
                 '是否仍继续计算？',
                 QMessageBox.Yes | QMessageBox.No,
                 QMessageBox.No
             )
             if reply != QMessageBox.Yes:
-                return
+                self.statusBar().showMessage('已取消计算：存在未确认的结构问题')
+                return False
 
         try:
             # B4：先清空旧结果，计算失败时绝不能让上次的发运单继续被预览/导出
@@ -91,6 +98,7 @@ class PreviewMixin:
                     f'可见节点: {visible_count} 个\n'
                     f'已隐藏节点: {hidden_count} 个（不参与计算）'
                     + (f'\n\n{rounding_msg}' if rounding_msg else ''))
+            return True
         except Exception as e:
             # 计算失败：清空结果与预览表格/统计，避免导出失败前的旧数据
             self.current_shipping_order = None
@@ -98,6 +106,7 @@ class PreviewMixin:
             self._update_total_weight()
             self.statusBar().showMessage('计算失败')
             QMessageBox.critical(self, '错误', f'计算失败:\n{str(e)}')
+            return False
 
     def show_preview(self):
         """显示预览（自动触发计算）"""
@@ -105,8 +114,9 @@ class PreviewMixin:
             QMessageBox.warning(self, '警告', '请先导入BOM数据！')
             return
 
-        # 自动触发计算（确保数据最新）
-        self.calculate()
+        # 自动触发计算（确保数据最新）；取消/失败时中止，避免使用旧发运单
+        if not self.calculate():
+            return
         if self.current_shipping_order is None or self.current_shipping_order.empty:
             return
 
@@ -243,8 +253,9 @@ class PreviewMixin:
             QMessageBox.warning(self, '警告', '请先导入BOM数据！')
             return
 
-        # 自动触发计算（确保数据最新）
-        self.calculate()
+        # 自动触发计算（确保数据最新）；取消/失败时中止，避免导出旧发运单
+        if not self.calculate():
+            return
         if self.current_shipping_order is None or self.current_shipping_order.empty:
             return
 
@@ -297,8 +308,9 @@ class PreviewMixin:
             QMessageBox.warning(self, '警告', '请先导入BOM数据！')
             return
 
-        # 自动触发计算（确保数据最新）
-        self.calculate()
+        # 自动触发计算（确保数据最新）；取消/失败时中止，避免导出旧发运单
+        if not self.calculate():
+            return
         if self.current_shipping_order is None or self.current_shipping_order.empty:
             return
 

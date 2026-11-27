@@ -13,6 +13,10 @@ from core.shipping_sort import (
     build_grouped_frame, sort_shipping_frame, assign_sequence)
 
 
+# 与 CSV 侧统一：Excel 打开时可能被当作公式/特殊值的前缀
+FORMULA_PREFIXES = ('=', '+', '-', '@')
+
+
 class ShippingExporter:
     """发运单导出器"""
 
@@ -20,6 +24,14 @@ class ShippingExporter:
         # 导出路径由调用方（用户选择的保存位置）决定，此处不再于当前工作目录
         # 预建无用的 output/ 目录（构造副作用）
         self.output_dir = Path("output")
+
+    @staticmethod
+    def _set_info_text(ws, coord: str, value) -> None:
+        """写入信息区文本：强制字符串类型，禁止 openpyxl 识别为公式（B6）"""
+        cell = ws[coord]
+        cell.value = '' if value is None else str(value)
+        cell.number_format = '@'
+        cell.data_type = 's'   # 关键：覆盖 '=' 开头的公式识别
 
     def export_to_excel(self, df: pd.DataFrame, file_path: str,
                         project_name: str = '', project_drawing: str = '',
@@ -93,7 +105,7 @@ class ShippingExporter:
             ws['B3'].border = thin_border
 
             # 项目名称值：C3
-            ws['C3'] = project_name
+            self._set_info_text(ws, 'C3', project_name)
             ws['C3'].alignment = left_align
             ws['C3'].border = thin_border
 
@@ -104,7 +116,7 @@ class ShippingExporter:
             ws['D3'].border = thin_border
 
             # 项目图号值：E3
-            ws['E3'] = project_drawing
+            self._set_info_text(ws, 'E3', project_drawing)
             ws['E3'].alignment = left_align
             ws['E3'].border = thin_border
 
@@ -115,7 +127,7 @@ class ShippingExporter:
             ws['F3'].border = thin_border
 
             # 施工号值：G3
-            ws['G3'] = construction_no
+            self._set_info_text(ws, 'G3', construction_no)
             ws['G3'].alignment = left_align
             ws['G3'].border = thin_border
 
@@ -135,7 +147,7 @@ class ShippingExporter:
             ws['B4'].border = thin_border
 
             # 制作人：C4
-            ws['C4'] = author
+            self._set_info_text(ws, 'C4', author)
             ws['C4'].alignment = left_align
             ws['C4'].border = thin_border
 
@@ -146,7 +158,7 @@ class ShippingExporter:
             ws['D4'].border = thin_border
 
             # 审核人：E4
-            ws['E4'] = reviewer
+            self._set_info_text(ws, 'E4', reviewer)
             ws['E4'].alignment = left_align
             ws['E4'].border = thin_border
 
@@ -188,11 +200,6 @@ class ShippingExporter:
                     # 默认自动换行
                     cell.alignment = Alignment(wrap_text=True, vertical='center')
 
-                    # 文本型公式注入防护：pandas/openpyxl 会把以 '=' 开头的
-                    # 字符串识别为公式，这里强制标记为字符串以保留原文（A10）
-                    if isinstance(cell.value, str) and cell.value.startswith('='):
-                        cell.data_type = 's'
-
                     # 数字列右对齐
                     if col in [6, 7, 8]:  # 数量、净重、总重
                         cell.alignment = Alignment(horizontal='right', wrap_text=True, vertical='center')
@@ -204,6 +211,12 @@ class ShippingExporter:
                         cell.number_format = '0.0000'
                     elif col == 8:
                         cell.number_format = '0.00'
+
+                    # B6：文本型公式注入防护扩展到 = + - @（放在数字格式之后，
+                    # 避免 '@' 被数值列的 '0' 覆盖）；数值不是 str，不受影响
+                    if isinstance(cell.value, str) and cell.value.startswith(FORMULA_PREFIXES):
+                        cell.data_type = 's'
+                        cell.number_format = '@'
 
                     # 检查是否是发运主体行（物料号列显示"发运主体"）
                     物料号_cell = ws.cell(row=row, column=2)
@@ -347,7 +360,7 @@ class ShippingExporter:
 
         def escape(value):
             if (isinstance(value, str) and value
-                    and value[0] in ('=', '+', '-', '@')
+                    and value[0] in FORMULA_PREFIXES
                     and not value.startswith("'")):
                 return "'" + value
             return value

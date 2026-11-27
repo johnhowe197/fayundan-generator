@@ -8,6 +8,7 @@ from pathlib import Path
 from PyQt5.QtWidgets import QFileDialog, QMessageBox
 
 from core.progress_config import ProgressFileManager
+from core.tree_builder import TreeBuilder
 
 
 class ProgressMixin:
@@ -22,6 +23,37 @@ class ProgressMixin:
         else:
             self.setWindowTitle('发运单生成器')
 
+    def _confirm_unsaved(self, action_text: str, title: str = '确认操作') -> bool:
+        """替换当前数据集前确认是否保存当前进度（B2）
+
+        Returns:
+            True: 继续执行；False: 用户取消
+        """
+        if not self.tree_builder.all_nodes:
+            return True
+
+        reply = QMessageBox.question(
+            self, title,
+            f'{action_text}将覆盖当前所有发运配置！\n\n'
+            f'是否先保存当前工作进度，再{action_text}？\n\n'
+            f'点击"是"：保存当前进度 → {action_text}\n'
+            '点击"否"：放弃当前进度，直接继续\n'
+            '点击"取消"：取消本次操作',
+            QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel,
+            QMessageBox.Yes
+        )
+        if reply == QMessageBox.Yes:
+            if self.save_progress():
+                return True
+            reply2 = QMessageBox.question(
+                self, f'继续{action_text}',
+                f'工作进度未保存，是否继续{action_text}？\n（当前配置将丢失）',
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No
+            )
+            return reply2 == QMessageBox.Yes
+        return reply != QMessageBox.Cancel
+
     def import_bom_data(self):
         """导入BOM数据（导入前自动保存当前工作进度）"""
         file_path, _ = QFileDialog.getOpenFileName(
@@ -30,34 +62,8 @@ class ProgressMixin:
         )
 
         if file_path:
-            if self.tree_builder.all_nodes:
-                reply = QMessageBox.question(
-                    self, '确认导入',
-                    '导入新BOM将覆盖当前所有发运配置！\n\n'
-                    '是否先保存当前工作进度，再导入新BOM？\n\n'
-                    '点击"是"：保存当前进度 → 导入新BOM\n'
-                    '点击"否"：放弃当前进度，直接导入\n'
-                    '点击"取消"：取消导入',
-                    QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel,
-                    QMessageBox.Yes
-                )
-
-                if reply == QMessageBox.Yes:
-                    # B5：以 save_progress() 的真实返回值判定是否保存成功，
-                    # 不能用 _last_progress_path 是否存在（保存失败时也可能残留路径）
-                    saved = self.save_progress()
-                    if not saved:
-                        reply2 = QMessageBox.question(
-                            self, '继续导入',
-                            '工作进度未保存，是否继续导入新BOM？\n（当前配置将丢失）',
-                            QMessageBox.Yes | QMessageBox.No,
-                            QMessageBox.No
-                        )
-                        if reply2 != QMessageBox.Yes:
-                            return
-                elif reply == QMessageBox.Cancel:
-                    return
-
+            if not self._confirm_unsaved('导入新BOM', title='确认导入'):
+                return
             self._do_import_bom(file_path)
 
     def _show_structure_warning(self, issues):
@@ -74,39 +80,45 @@ class ProgressMixin:
             '请检查ERP导出的层级/父物料号是否正确。')
 
     def _do_import_bom(self, file_path):
-        """执行BOM导入"""
+        """执行BOM导入（B8：临时建树，全部成功后再整体替换）"""
+        committed = False
         try:
             from core.bom_parser import BOMParser
 
-            self.current_shipping_order = None
-
-            # 忙碌状态：等待光标 + 按钮禁用防重入；弹窗移到 with 外，
-            # 避免等待光标罩在对话框上
             with self._busy('正在导入BOM数据...'):
+                # ---- 阶段一：在临时对象上完成所有可能失败的数据操作 ----
                 parser = BOMParser()
                 df = parser.parse(file_path)
 
-                self.tree_builder.build_from_dataframe(df)
+                temp_builder = TreeBuilder()
+                temp_builder.build_from_dataframe(df)   # 无根/循环引用等在此抛错
+                issues = temp_builder.validate_structure()
 
-                # A2-1：结构异常（孤儿节点/多根）必须让用户可见，避免静默少发
-                issues = self.tree_builder.validate_structure()
-
-                # 切换数据集：清空撤销/恢复栈，避免旧数据快照被撤销复活进新数据集
-                self._clear_undo_redo()
-
+                # ---- 阶段二：整体替换（提交） ----
+                self.tree_builder = temp_builder
+                committed = True
+                self.current_shipping_order = None
+                self._clear_undo_redo()   # 清空撤销/恢复栈并失效旧发运单
                 self.refresh_tree()
                 self.update_status_bar()
                 self._current_file = file_path
                 self._dirty = True
                 self._update_title()
+
             if issues:
                 self._show_structure_warning(issues)
             self.statusBar().showMessage(f'BOM数据导入成功: {file_path}')
             QMessageBox.information(self, '成功', f'BOM数据导入成功！\n\n'
                                     f'总节点数: {len(self.tree_builder.all_nodes)}')
         except Exception as e:
-            self.statusBar().showMessage('导入失败')
-            QMessageBox.critical(self, '错误', f'BOM数据导入失败:\n{str(e)}')
+            if committed:
+                self.statusBar().showMessage('BOM已导入，但界面刷新失败')
+                QMessageBox.critical(
+                    self, '错误',
+                    f'BOM数据已导入，但界面刷新失败:\n{str(e)}')
+            else:
+                self.statusBar().showMessage('导入失败')
+                QMessageBox.critical(self, '错误', f'BOM数据导入失败:\n{str(e)}')
 
     def save_progress(self):
         """保存工作进度
@@ -181,22 +193,27 @@ class ProgressMixin:
         )
 
         if file_path:
+            if not self._confirm_unsaved('加载工作进度', title='确认加载'):
+                return
+
+            committed = False
             try:
+                # ---- 阶段一：读取 + 临时建树 + 恢复节点配置 ----
                 progress_mgr = ProgressFileManager()
                 result = progress_mgr.load(file_path)
                 df = result['dataframe']
                 project_info = result['project_info']
 
-                self.tree_builder.build_from_dataframe(df)
+                temp_builder = TreeBuilder()
+                temp_builder.build_from_dataframe(df)
+                issues = temp_builder.validate_structure()
+                progress_mgr.restore_nodes(df, temp_builder.all_nodes)
 
-                # A2-1：加载进度后同样提示结构异常
-                issues = self.tree_builder.validate_structure()
-
-                # 切换数据集：清空撤销/恢复栈，避免旧数据快照被撤销复活进新数据集
+                # ---- 阶段二：提交 ----
+                self.tree_builder = temp_builder
+                committed = True
+                self.current_shipping_order = None
                 self._clear_undo_redo()
-
-                # 恢复发运配置
-                progress_mgr.restore_nodes(df, self.tree_builder.all_nodes)
 
                 # 恢复项目信息
                 if project_info:
@@ -236,8 +253,14 @@ class ProgressMixin:
                     f'工作进度加载成功！\n\n文件: {file_path}\n\n'
                     f'共加载 {len(self.tree_builder.all_nodes)} 条物料数据')
             except Exception as e:
-                self.statusBar().showMessage('加载失败')
-                QMessageBox.critical(self, '错误', f'加载失败:\n{str(e)}')
+                if committed:
+                    self.statusBar().showMessage('进度已加载，但界面刷新/自动计算失败')
+                    QMessageBox.critical(
+                        self, '错误',
+                        f'工作进度已加载，但界面刷新/自动计算失败:\n{str(e)}')
+                else:
+                    self.statusBar().showMessage('加载失败')
+                    QMessageBox.critical(self, '错误', f'加载失败:\n{str(e)}')
 
     def import_config(self):
         """导入发运配置"""

@@ -12,6 +12,7 @@ from PyQt5.QtCore import Qt
 
 from models.bom_node import BOMNode, get_entity_name
 from core.entity_config import EntityConfigManager
+from core.shipping_sort import normalize_entity_code, normalize_method_code
 from core.shipping_validation import validate_config_values
 from utils.helpers import format_quantity
 
@@ -82,10 +83,12 @@ class ConfigDialog(QDialog):
         self.combo_entity.addItem('', '')
         for code in sorted(self._entity_map):
             self.combo_entity.addItem(self._entity_map[code], code)
-        idx = self.combo_entity.findData(self.node.shipping_entity)
-        if idx < 0 and self.node.shipping_entity:
+        # C9：历史显示形态（如 01-机头）先规范化为纯代码再选中
+        entity_value = normalize_entity_code(self.node.shipping_entity)
+        idx = self.combo_entity.findData(entity_value)
+        if idx < 0 and entity_value:
             self.combo_entity.addItem(
-                f'{self.node.shipping_entity}-未定义', self.node.shipping_entity)
+                f'{entity_value}-未定义', entity_value)
             idx = self.combo_entity.count() - 1
         self.combo_entity.setCurrentIndex(max(idx, 0))
         config_layout.addRow('发运主体:', self.combo_entity)
@@ -96,10 +99,12 @@ class ConfigDialog(QDialog):
         for code, label in (('A', 'A-散装'), ('B', 'B-打捆'),
                             ('C', 'C-装箱'), ('D', 'D-特殊')):
             self.combo_method.addItem(label, code)
-        idx = self.combo_method.findData(self.node.shipping_method)
-        if idx < 0 and self.node.shipping_method:
+        # C9：B-打捆 → B、b → B
+        method_value = normalize_method_code(self.node.shipping_method)
+        idx = self.combo_method.findData(method_value)
+        if idx < 0 and method_value:
             self.combo_method.addItem(
-                f'{self.node.shipping_method}-无效', self.node.shipping_method)
+                f'{method_value}-无效', method_value)
             idx = self.combo_method.count() - 1
         self.combo_method.setCurrentIndex(max(idx, 0))
         config_layout.addRow('发运方式:', self.combo_method)
@@ -177,8 +182,12 @@ class ConfigDialog(QDialog):
         else:
             entity = self.combo_entity.currentData() or ''
             # 方式统一大写，兼容历史小写值；非法值交由下方校验拦截
-            method = (self.combo_method.currentData() or '').strip().upper()
+            method = self.combo_method.currentData() or ''
             remark = self.edit_remark.text()
+
+        # C9：写入前规范化为纯代码（历史显示形态 01-机头 / B-打捆）
+        entity = normalize_entity_code(entity)
+        method = normalize_method_code(method)
 
         errors, _warnings = validate_config_values(
             expand, bool(self.node.children), entity, method, remark,

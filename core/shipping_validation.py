@@ -3,6 +3,7 @@
 纯规则层：不依赖 PyQt、不修改节点；UI 写入入口统一调用。
 """
 from core.entity_config import EntityConfigManager
+from core.shipping_sort import normalize_entity_code, normalize_method_code
 
 ALLOWED_METHODS = ('A', 'B', 'C', 'D')
 
@@ -16,11 +17,15 @@ def validate_config_values(expand_status, has_children,
 
     require_complete=False：主体/方式缺失记为 warning（半成品可保存）；
     require_complete=True ：缺失记为 error（F4/快捷设置/拆分/粘贴等显式写配置）。
+
+    C9 显示形态兼容：校验前统一把 `01-机头`→`01`、`B-打捆`→`B`
+    （含 `98-捆装发运类`）规范化为纯代码，复用 shipping_sort 的共享实现；
+    仅影响校验判定，不改变调用方的导入/自动补方式语义。
     """
     errors, warnings = [], []
     expand = str(expand_status or '').strip()
-    entity = str(shipping_entity or '').strip()
-    method = str(shipping_method or '').strip().upper()
+    entity = normalize_entity_code(shipping_entity)
+    method = normalize_method_code(shipping_method)
 
     if expand not in ('是', '否'):
         errors.append('“是否展开”必须为“是”或“否”')

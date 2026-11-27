@@ -76,6 +76,12 @@ class EntityConfigManager:
 
     # ========== 类级缓存（避免重复读取配置文件） ==========
     _cached_entity_map: Optional[Dict[str, str]] = None
+    # 缓存对应的 entity_definition.json mtime（纳秒）；文件被外部修改后失效。
+    # 线程/打包/文件系统边界：当前应用无后台线程，stat + 重载非原子操作，
+    # 最坏情况只是重复加载一次，不会产生半初始化字典；打包环境读取
+    # EXE 所在目录的可写配置（首运行由 __init__ 从 _MEIPASS 播种）；
+    # FAT/网络盘 mtime 粒度较粗，同尺寸快速改写可能漏检，桌面本地使用可接受。
+    _cached_entity_map_mtime_ns: Optional[int] = None
 
     def __init__(self, config_dir: Optional[Path] = None):
         """
@@ -103,6 +109,14 @@ class EntityConfigManager:
 
         self._entity_file = self.config_dir / 'entity_definition.json'
         self._preset_file = self.config_dir / 'shipping_presets.json'
+        # 数据源约定（C11-4）：
+        # - entity_definition.json：运行期唯一权威源，决定发运主体代码是否合法、
+        #   显示名、校验集合；get_static_entity_map / get_entity_map 均读取它。
+        # - shipping_presets.json：仅用于“发运主体定义”对话框的预设编辑/模板；
+        #   预设不会在运行期覆盖 entity_definition.json。
+        #   保存定义时 _save_entity_definition 会同时写定义与当前预设。
+        # - DEFAULT_ENTITIES：仅在配置文件缺失/损坏时作为内置回退，不是正常
+        #   运行时的数据源。本批不做两份 JSON 的数据迁移。
 
         # 打包环境下首次运行把出厂默认配置从只读资源目录播种到可写目录，
         # 保证用户读到出厂配置内容，且后续修改能持久化（修复 onefile 配置静默丢失）
@@ -157,6 +171,23 @@ class EntityConfigManager:
         return entity_code
 
     @staticmethod
+    def _default_entity_file() -> Path:
+        """默认可写目录下的实体定义文件（静态缓存的键来源）
+
+        局部导入以便测试 monkeypatch utils.helpers.get_writable_app_dir。
+        """
+        from utils.helpers import get_writable_app_dir
+        return get_writable_app_dir() / 'config' / 'entity_definition.json'
+
+    @staticmethod
+    def _mtime_ns(path: Path) -> Optional[int]:
+        """读取文件 mtime（纳秒）；文件不存在/不可访问返回 None"""
+        try:
+            return path.stat().st_mtime_ns
+        except OSError:
+            return None
+
+    @staticmethod
     def get_static_entity_map() -> Dict[str, str]:
         """
         获取发运主体映射（静态方法，带缓存）
@@ -167,12 +198,23 @@ class EntityConfigManager:
         注意：缓存格式统一为 {code: name}（不带前缀），与
         update_entity_name_map / save_definitions 的写入格式保持一致。
         get_entity_name / get_entity_display_name 均按此契约消费。
+
+        C11-4：缓存以默认可写目录 entity_definition.json 的 mtime 为键，
+        外部直接修改该文件后下次调用即生效，无需重启。
         """
-        if EntityConfigManager._cached_entity_map is None:
+        path = EntityConfigManager._default_entity_file()
+        mtime = EntityConfigManager._mtime_ns(path)
+
+        if (EntityConfigManager._cached_entity_map is None
+                or EntityConfigManager._cached_entity_map_mtime_ns != mtime):
             mgr = EntityConfigManager()
             EntityConfigManager._cached_entity_map = {
                 code: name for code, name, desc in mgr.load_definitions()
             }
+            # load_definitions 可能触发首次播种或损坏备份，必须重新取 mtime
+            EntityConfigManager._cached_entity_map_mtime_ns = (
+                EntityConfigManager._mtime_ns(path))
+
         return EntityConfigManager._cached_entity_map
 
     @staticmethod
@@ -184,6 +226,9 @@ class EntityConfigManager:
             entities: 发运主体列表，格式为 [(code, name, desc), ...]
         """
         EntityConfigManager._cached_entity_map = {code: name for code, name, desc in entities}
+        EntityConfigManager._cached_entity_map_mtime_ns = (
+            EntityConfigManager._mtime_ns(
+                EntityConfigManager._default_entity_file()))
 
     @staticmethod
     def apply_auto_rules(node) -> None:
@@ -374,8 +419,11 @@ class EntityConfigManager:
             with open(tmp_file, 'w', encoding='utf-8') as f:
                 json.dump(entities, f, ensure_ascii=False, indent=2)
             os.replace(tmp_file, self._entity_file)
-            # 更新缓存
+            # 更新缓存，并同步默认配置源的 mtime，避免下一次读取立即失效
             EntityConfigManager._cached_entity_map = {code: name for code, name, desc in entities}
+            EntityConfigManager._cached_entity_map_mtime_ns = (
+                EntityConfigManager._mtime_ns(
+                    EntityConfigManager._default_entity_file()))
             self.last_error = ''
             return True
         except Exception as e:

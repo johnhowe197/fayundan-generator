@@ -10,6 +10,7 @@ from PyQt5.QtCore import Qt
 
 from core.shipping_validation import (ALLOWED_METHODS, parse_entity_code,
                                       parse_method_code, validate_config_values)
+from core.shipping_sort import normalize_entity_code, normalize_method_code
 
 
 class ConfigMixin:
@@ -69,8 +70,9 @@ class ConfigMixin:
                     self._update_title()
                     self._invalidate_preview_after_change()
 
-            # 统一更新背景色和状态显示
-            self._update_item_style(item, node)
+            # 统一更新背景色和状态显示；整行背景变化时重绘一次视口（C7）
+            if self._update_item_style(item, node):
+                self.tree_widget.viewport().update()
         finally:
             self._in_item_changed = False
 
@@ -524,7 +526,9 @@ class ConfigMixin:
             node: BOM 节点
             entity: 发运主体代码
         """
-        # C9：主体只能写入已定义代码，非法值不产生任何修改
+        # C9：主体只能写入已定义代码，非法值不产生任何修改；
+        # 显示形态（01-机头 / 98-捆装发运类）先规范化为纯代码
+        entity = normalize_entity_code(entity)
         if entity not in set(self._get_all_entity_codes()):
             QMessageBox.warning(self, '提示', f'发运主体“{entity}”未定义。')
             return
@@ -552,7 +556,9 @@ class ConfigMixin:
             node: BOM 节点
             method: 发运方式代码
         """
-        # C9：方式仅支持 A/B/C/D，非法值不产生任何修改
+        # C9：方式仅支持 A/B/C/D，非法值不产生任何修改；
+        # 显示形态（B-打捆）先规范化为纯代码
+        method = normalize_method_code(method)
         if method not in ALLOWED_METHODS:
             QMessageBox.warning(self, '提示', f'发运方式“{method}”无效。')
             return
@@ -590,7 +596,7 @@ class ConfigMixin:
         # C9：快捷设置属于显式写配置，主体/方式必须完整且合法；
         # 校验位于快照之前，非法输入不产生撤销点、不修改任何节点
         allowed = set(self._get_all_entity_codes())
-        entity_code = str(entity_code or '').strip()
+        entity_code = normalize_entity_code(str(entity_code or '').strip())
         method = parse_method_code(method_code)
         if entity_code not in allowed:
             QMessageBox.warning(
@@ -654,9 +660,12 @@ class ConfigMixin:
         # C9：F4 属于显式写配置，主体+方式必须完整且合法；
         # 非法时引导重新编辑，不写节点、不压撤销栈
         cfg = self._custom_config
+        # C9：显示形态先规范化为纯代码（校验与写入使用同一值）
+        cfg_entity = normalize_entity_code(cfg.get('shipping_entity', ''))
+        cfg_method = normalize_method_code(cfg.get('shipping_method', ''))
         errors, _ = validate_config_values(
-            '否', False, cfg.get('shipping_entity', ''),
-            cfg.get('shipping_method', ''), '',
+            '否', False, cfg_entity,
+            cfg_method, '',
             allowed_entities=set(self._get_all_entity_codes()),
             require_complete=True)
         if errors:
@@ -678,16 +687,16 @@ class ConfigMixin:
             return
         self._push_undo_snapshot(snapshot)
         for node in checked:
-            node.shipping_entity = cfg['shipping_entity']
-            node.shipping_method = cfg['shipping_method']
+            node.shipping_entity = cfg_entity
+            node.shipping_method = cfg_method
             node.expand_status = '否'
         self.refresh_tree(preserve_expand_state=True)
         self.update_status_bar()
-        entity_name = self._get_entity_display_name(cfg['shipping_entity'])
+        entity_name = self._get_entity_display_name(cfg_entity)
         QMessageBox.information(self, '成功',
             f'已将 {len(checked)} 个节点设置为:\n'
             f'发运主体: {entity_name}\n'
-            f'发运方式: {cfg["shipping_method"]}')
+            f'发运方式: {cfg_method}')
 
     def _edit_custom_config(self):
         """编辑F4自定义发运配置"""
@@ -792,6 +801,10 @@ class ConfigMixin:
 
         config = self._clipboard_config
         paste_expand = config['expand_status'] == '是'
+        # C9：剪贴板可能来自历史显示形态（01-机头 / b），粘贴前统一规范化为纯代码，
+        # 保证“校验通过的值”与“实际写入的值”一致
+        paste_entity = normalize_entity_code(config.get('shipping_entity', ''))
+        paste_method = normalize_method_code(config.get('shipping_method', ''))
 
         # 写入前逐节点过滤：跳过的节点分类计数，剩余目标节点统一应用
         targets = []
@@ -818,8 +831,8 @@ class ConfigMixin:
         # 非法/不完整则整批中止，不修改任何节点（粘贴“是”写入时会清空配置）
         if not paste_expand:
             errors, _ = validate_config_values(
-                '否', True, config.get('shipping_entity', ''),
-                config.get('shipping_method', ''), config.get('remark', ''),
+                '否', True, paste_entity,
+                paste_method, config.get('remark', ''),
                 allowed_entities=set(self._get_all_entity_codes()),
                 require_complete=True)
             if errors:
@@ -839,10 +852,10 @@ class ConfigMixin:
                     node.shipping_method = ''
                     node.remark = ''
                 else:
-                    # 粘贴"展开=否"时，设置发运配置
+                    # 粘贴"展开=否"时，设置发运配置（C9：写入规范化纯代码）
                     node.expand_status = '否'
-                    node.shipping_entity = config['shipping_entity']
-                    node.shipping_method = config['shipping_method']
+                    node.shipping_entity = paste_entity
+                    node.shipping_method = paste_method
                     node.remark = config['remark']
             self.refresh_tree(preserve_expand_state=True)
             self.update_status_bar()

@@ -423,18 +423,6 @@ with tempfile.TemporaryDirectory() as tmp:
     check('C3-4 GBK 实体模板中文名称正确',
           table.item(0, 1).text() == '机头', repr(table.item(0, 1).text()))
 
-    # 死代码 load_from_file 复用共享读取
-    bom_csv = tmp_dir / 'bom_gbk.csv'
-    bom_csv.write_bytes(
-        '层号,子物料号,父物料号,名称,数量,子物料净重\n'
-        '0,R,,根,1,1\n1,C,R,子,2,2\n'.encode('gbk'))
-    builder_dead = TreeBuilder()
-    root_dead = builder_dead.load_from_file(str(bom_csv))
-    check('C3-5 load_from_file 读取 GBK BOM 并建树',
-          root_dead.material_id == 'R'
-          and len(builder_dead.all_nodes) == 2,
-          f"{getattr(root_dead, 'material_id', None)}/{len(builder_dead.all_nodes)}")
-
     # UTF-8-sig 与 UTF-8 无 BOM
     utf8_csv = tmp_dir / 'utf8.csv'
     utf8_csv.write_text('代码,名称,说明\n02,过渡槽,物理分组\n',

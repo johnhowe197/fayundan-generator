@@ -1,7 +1,7 @@
 """
 进度管理 Mixin
 
-提供工作进度的保存、加载、配置导入导出功能
+提供工作进度的保存、加载与发运配置加载/保存功能
 """
 
 from pathlib import Path
@@ -269,31 +269,6 @@ class ProgressMixin:
                 else:
                     self.statusBar().showMessage('加载失败')
                     QMessageBox.critical(self, '错误', f'加载失败:\n{str(e)}')
-
-    def import_config(self):
-        """导入发运配置"""
-        file_path, _ = QFileDialog.getOpenFileName(
-            self, '选择发运配置文件', '',
-            'Excel文件 (*.xlsx *.xls);;CSV文件 (*.csv);;所有文件 (*.*)'
-        )
-
-        if file_path:
-            try:
-                self.statusBar().showMessage('正在导入配置...')
-                self.tree_builder.load_config(file_path)
-                if self.tree_builder.config_load_warnings:
-                    QMessageBox.warning(
-                        self, '配置匹配提示',
-                        '以下配置行未匹配到节点：\n'
-                        + '\n'.join(f'• {w}' for w in self.tree_builder.config_load_warnings[:10]))
-                self.refresh_tree()
-                self._invalidate_shipping_order(message=True)
-                self.update_status_bar()
-                self.statusBar().showMessage(f'成功导入发运配置: {file_path}')
-                QMessageBox.information(self, '成功', '发运配置导入成功！')
-            except Exception as e:
-                self.statusBar().showMessage('导入失败')
-                QMessageBox.critical(self, '错误', f'导入失败:\n{str(e)}')
 
     def save_config(self):
         """保存发运配置"""

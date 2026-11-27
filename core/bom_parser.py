@@ -9,6 +9,8 @@ import re
 from pathlib import Path
 from typing import Optional, Tuple
 
+from utils.helpers import get_project_id_from_filename
+
 
 def parse_level(value) -> int:
     """将层号/层级值解析为整数（模块级函数，供 BOMParser 与 TreeBuilder 复用）
@@ -604,22 +606,12 @@ class BOMParser:
             filename: 文件名
 
         Returns:
-            项目编号
+            项目编号；未匹配时返回 "UNKNOWN"（保持 parse 既有语义）
+
+        说明：唯一实现位于 utils.helpers.get_project_id_from_filename，
+        此处仅做委托与默认值转换（C11-3）。
         """
-        # 尝试匹配常见的项目编号格式
-        patterns = [
-            r'(LS\d+)',
-            r'(ls\d+)',
-            r'([A-Z]{2}\d+)',
-        ]
-
-        for pattern in patterns:
-            match = re.search(pattern, filename, re.IGNORECASE)
-            if match:
-                return match.group(1).upper()
-
-        # 如果没有匹配到，返回默认值
-        return "UNKNOWN"
+        return get_project_id_from_filename(filename) or "UNKNOWN"
 
     def get_statistics(self) -> dict:
         """

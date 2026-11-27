@@ -6,10 +6,40 @@
 
 from PyQt5.QtWidgets import QTreeWidgetItem, QTreeWidget
 from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QColor, QPalette
+from PyQt5.QtGui import QBrush, QColor, QPalette
 
 from models.bom_node import BOMNode, ExpandStatus
 from utils.helpers import format_quantity
+
+
+# C7：整行背景共享画刷（按行保存，绘制时通过 BackgroundRole 返回）
+_SHIPPING_BG = QBrush(QColor(76, 175, 80))
+_BOUNDARY_BG = QBrush(QColor(253, 246, 227))
+_DEFAULT_BG = QBrush(QColor(255, 255, 255))
+
+
+class _TreeItem(QTreeWidgetItem):
+    """按行携带背景色的树项（C7）
+
+    Qt 只能按列 setBackground；对 11 列 × 全量节点逐个写入会产生数万次
+    样式写入。这里把整行背景保存在 Python 属性中，视图查询
+    data(column, Qt.BackgroundRole) 时返回同一画刷，实现整行背景。
+    """
+
+    def __init__(self):
+        super().__init__()
+        self._row_background = None
+
+    def set_row_background(self, brush) -> bool:
+        """设置整行背景，返回背景是否发生变化"""
+        changed = self._row_background is not brush
+        self._row_background = brush
+        return changed
+
+    def data(self, column, role):
+        if role == Qt.BackgroundRole and self._row_background is not None:
+            return self._row_background
+        return super().data(column, role)
 
 
 class TreeMixin:
@@ -86,7 +116,7 @@ class TreeMixin:
             parent: 父节点（QTreeWidget 或 QTreeWidgetItem）
             node: BOM 节点
         """
-        item = QTreeWidgetItem()
+        item = _TreeItem()
 
         # 设置标志：可编辑、可勾选（备注列支持双击编辑）
         item.setFlags(item.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsEditable)
@@ -134,27 +164,37 @@ class TreeMixin:
             item.setChildIndicatorPolicy(QTreeWidgetItem.ChildIndicatorPolicy.DontShowIndicator)
             self._hide_children(item)
 
-    def _update_item_style(self, item, node):
+    def _update_item_style(self, item, node) -> bool:
         """
         更新节点的背景色和状态显示
+
+        C7：不再逐列 setBackground，整行背景通过 _TreeItem 的
+        BackgroundRole 数据角色返回；仅当文案变化时写状态列。
 
         Args:
             item: 树节点项
             node: BOM 节点
+
+        Returns:
+            整行背景是否发生变化（供调用方决定是否重绘）
         """
         if node.is_shipping_unit:
             status = "发运单元"
-            bg = QColor(76, 175, 80)
+            bg = _SHIPPING_BG
         elif node.expand_status == ExpandStatus.NO:
             status = "边界节点"
-            bg = QColor(253, 246, 227)
+            bg = _BOUNDARY_BG
         else:
             status = "展开节点"
-            bg = QColor(255, 255, 255)
+            bg = _DEFAULT_BG
 
-        for col in range(0, 11):
-            item.setBackground(col, bg)
-        item.setText(10, status)
+        # 正常树构建路径全部为 _TreeItem；外部/测试手工构造的普通树项
+        # 没有行背景接口时只更新状态文案，不逐列写背景（保持 C7 零写入）
+        set_row_background = getattr(item, 'set_row_background', None)
+        changed = set_row_background(bg) if set_row_background else False
+        if item.text(10) != status:
+            item.setText(10, status)
+        return changed
 
     def _is_node_hidden(self, node):
         """
@@ -249,13 +289,21 @@ class TreeMixin:
             child.expand_status = '否'
             self._clear_children_config(child)
 
-    def _update_children_display(self, item):
+    def _update_children_display(self, item, _refresh=True):
         """
         递归更新所有子节点的显示
 
+        C7：汇总整行背景变化，在顶层调用一次 viewport().update()，
+        避免每层重复重绘，也避免旧背景残留。
+
         Args:
             item: 树节点项
+            _refresh: 是否由本层负责最终重绘（递归内部传 False）
+
+        Returns:
+            是否有子节点的整行背景发生变化
         """
+        changed = False
         for i in range(item.childCount()):
             child = item.child(i)
             node = child.data(1, Qt.UserRole)
@@ -264,8 +312,13 @@ class TreeMixin:
                 child.setText(8, self._get_method_display_name(node.shipping_method) if node.shipping_method else '')
                 child.setText(9, node.remark if node.remark else '')
                 child.setText(6, node.expand_status)
-                self._update_item_style(child, node)
-                self._update_children_display(child)
+                if self._update_item_style(child, node):
+                    changed = True
+                if self._update_children_display(child, _refresh=False):
+                    changed = True
+        if _refresh and changed:
+            self.tree_widget.viewport().update()
+        return changed
 
     def _restore_expand_state(self):
         """恢复树的展开状态：展开所有expand_status='是'的节点（只展开下一级）"""

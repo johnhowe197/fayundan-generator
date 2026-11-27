@@ -396,29 +396,6 @@ class TreeBuilder:
         self.structure_issues = issues
         return issues
 
-    def load_from_file(self, file_path: str) -> BOMNode:
-        """
-        从文件加载BOM数据
-
-        Args:
-            file_path: 文件路径
-
-        Returns:
-            根节点
-        """
-        file_path = Path(file_path)
-
-        # ID 列强制字符串，避免长物料号被推断为数值丢失精度（A7）
-        id_dtype = {'子物料号': str, '父物料号': str}
-        if file_path.suffix.lower() == '.csv':
-            df = read_csv_any_encoding(file_path, dtype=id_dtype)
-        elif file_path.suffix.lower() in ['.xlsx', '.xls']:
-            df = pd.read_excel(file_path, dtype=id_dtype)
-        else:
-            raise ValueError(f"不支持的文件格式: {file_path.suffix}")
-
-        return self.build_from_dataframe(df)
-
     def load_config(self, config_file: str):
         """
         加载发运配置

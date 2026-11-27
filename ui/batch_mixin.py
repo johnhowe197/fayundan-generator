@@ -10,6 +10,7 @@ from PyQt5.QtWidgets import (QDialog, QVBoxLayout, QFormLayout, QLabel,
                              QTreeWidgetItem)
 from PyQt5.QtCore import Qt
 
+from core.shipping_validation import parse_entity_code, parse_method_code
 from models.bom_node import BOMNode
 
 
@@ -58,9 +59,9 @@ class BatchMixin:
         combo_expand.setCurrentText('')
         form_layout.addRow('是否展开:', combo_expand)
 
-        # 发运主体
+        # 发运主体（只允许从已定义主体中选择，避免任意文本写入整批节点）
         combo_entity = QComboBox()
-        combo_entity.setEditable(True)
+        combo_entity.setEditable(False)
         entity_items = [''] + [self._get_entity_display_name(code) for code in self._get_all_entity_codes()]
         combo_entity.addItems(entity_items)
         form_layout.addRow('发运主体:', combo_entity)
@@ -100,10 +101,28 @@ class BatchMixin:
 
         if dialog.exec_() == QDialog.Accepted:
             expand = combo_expand.currentText()
-            entity_text = combo_entity.currentText()
-            entity = entity_text.split('-')[0] if '-' in entity_text else entity_text
-            method_text = combo_method.currentText()
-            method = method_text[0] if method_text and '-' in method_text else method_text
+
+            # C9：主体/方式先解析校验，非法值整批中止（单个方式值作用于整批，
+            # 部分写入会造成不可解释的半成品）；空字符串仍表示“不修改该字段”
+            allowed = set(self._get_all_entity_codes())
+            entity_raw = combo_entity.currentText()
+            entity = parse_entity_code(entity_raw, allowed)
+            if entity_raw.strip() and entity is None:
+                QMessageBox.warning(
+                    self, '警告',
+                    f'发运主体“{entity_raw}”未定义，已跳过 {len(checked_nodes)} 个节点，'
+                    '未做任何修改。')
+                return
+
+            method_raw = combo_method.currentText()
+            method = parse_method_code(method_raw)
+            if method is None:
+                QMessageBox.warning(
+                    self, '警告',
+                    f'发运方式“{method_raw}”无效，仅支持 A/B/C/D。\n\n'
+                    f'已跳过 {len(checked_nodes)} 个节点，未做任何修改。')
+                return
+
             remark = edit_remark.text().strip()
 
             # 先捕获快照（不压栈），仅在确有节点被实际修改后才推入撤销栈并标脏，
@@ -566,7 +585,7 @@ class BatchMixin:
         form1 = QFormLayout()
 
         entity1 = QComboBox()
-        entity1.setEditable(True)
+        entity1.setEditable(False)
         entity1.addItems([''] + [self._get_entity_display_name(e) for e in self._get_all_entity_codes()])
         if node.shipping_entity:
             entity1.setCurrentText(self._get_entity_display_name(node.shipping_entity))
@@ -593,7 +612,7 @@ class BatchMixin:
         form2 = QFormLayout()
 
         entity2 = QComboBox()
-        entity2.setEditable(True)
+        entity2.setEditable(False)
         entity2.addItems([''] + [self._get_entity_display_name(e) for e in self._get_all_entity_codes()])
         form2.addRow('发运主体:', entity2)
 
@@ -620,15 +639,13 @@ class BatchMixin:
         dialog.setLayout(layout)
 
         if dialog.exec_() == QDialog.Accepted:
-            e1_text = entity1.currentText()
-            e1_code = e1_text.split('-')[0] if '-' in e1_text else e1_text
-            m1_text = method1.currentText()
-            m1_code = m1_text[0] if m1_text else ''
-
-            e2_text = entity2.currentText()
-            e2_code = e2_text.split('-')[0] if '-' in e2_text else e2_text
-            m2_text = method2.currentText()
-            m2_code = m2_text[0] if m2_text else ''
+            # C9：解析并校验两个主体/方式；失败在 _save_state 之前返回，
+            # 不产生撤销点、不修改节点
+            allowed = set(self._get_all_entity_codes())
+            e1_code = parse_entity_code(entity1.currentText(), allowed)
+            e2_code = parse_entity_code(entity2.currentText(), allowed)
+            m1_code = parse_method_code(method1.currentText())
+            m2_code = parse_method_code(method2.currentText())
 
             q1 = qty1.value()
             q2 = node.quantity - q1
@@ -637,8 +654,9 @@ class BatchMixin:
                 QMessageBox.warning(self, '警告', '两部分数量必须都大于0！')
                 return
 
-            if not e1_code or not m1_code or not e2_code or not m2_code:
-                QMessageBox.warning(self, '警告', '请填写完整的发运主体和发运方式！')
+            if not e1_code or not e2_code or not m1_code or not m2_code:
+                QMessageBox.warning(
+                    self, '警告', '请选择有效的发运主体和发运方式（A/B/C/D）！')
                 return
 
             if node.level == 0:

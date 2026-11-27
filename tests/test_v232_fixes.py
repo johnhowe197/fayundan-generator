@@ -145,9 +145,15 @@ def _fake_split_exec(self):
             if not c.currentText():
                 c.setCurrentText('B-打捆')
         elif any(t.startswith('01-') for t in items) or any(t.startswith('02-') for t in items):
-            # 发运主体下拉框
+            # 发运主体下拉框（C9 起不可编辑，02 的名称可能按用户配置自定义，
+            # 名称不匹配时回退选择第一个有效主体，保持测试意图）
             if not c.currentText():
                 c.setCurrentText('02-左过渡槽')
+                if not c.currentText():
+                    for i in range(1, c.count()):
+                        if c.itemText(i):
+                            c.setCurrentIndex(i)
+                            break
     for s in self.findChildren(QDoubleSpinBox):
         s.setValue(split_q1['value'])
     return QDialog.Accepted
@@ -295,7 +301,10 @@ def _fake_batch_exec(self):
         if '否' in items and '是' in items:
             c.setCurrentText('是')  # 展开=是
     for e in self.findChildren(QLineEdit):
-        e.setText('不应写入的备注')
+        # C9 起方式下拉可编辑，其内部 QLineEdit 也会被 findChildren 命中；
+        # 只填写独立备注框，避免把备注文本误写进方式输入框导致整批中止
+        if e.placeholderText() == '留空则不修改':
+            e.setText('不应写入的备注')
     return QDialog.Accepted
 
 

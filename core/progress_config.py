@@ -5,6 +5,7 @@
 """
 
 import os
+import logging
 import pandas as pd
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -28,7 +29,25 @@ class ProgressFileManager:
             from utils.helpers import get_writable_app_dir
             progress_dir = get_writable_app_dir() / 'progress'
         self.progress_dir = Path(progress_dir)
-        self.progress_dir.mkdir(parents=True, exist_ok=True)
+        # 最近一次目录创建失败的原因（默认目录只读时供 UI 回退提示）
+        self.last_error = ''
+        # 不在构造时 mkdir：只读目录下构造必须成功，目录按需通过
+        # ensure_progress_dir() 创建（显式保存路径与默认进度目录无关）
+
+    def ensure_progress_dir(self) -> bool:
+        """确保默认进度目录存在（仅服务默认对话框目录）
+
+        捕获 OSError 并记录 last_error，不向上抛；默认目录不可写时
+        调用方可退化为“裸文件名”，让用户自行选择可写位置。
+        """
+        try:
+            self.progress_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            self.last_error = f'进度目录不可用: {self.progress_dir}（{e}）'
+            logging.error(self.last_error)
+            return False
+        self.last_error = ''
+        return True
 
     def save(self, file_path: str, nodes: List[BOMNode],
              project_info: Dict[str, str], hidden_checker=None) -> Tuple[int, int, int]:
@@ -45,7 +64,10 @@ class ProgressFileManager:
             (总物料数, 可见节点数, 已隐藏节点数)
         """
         file_path = Path(file_path)
-        file_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            raise OSError(f'无法创建保存目录: {file_path.parent}（{e}）') from e
 
         # 收集节点数据
         data = []

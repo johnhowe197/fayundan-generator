@@ -174,7 +174,10 @@ def _set_batch_dialog(expand=None, entity=None, method=None, remark=''):
             elif method is not None and any('散装' in t for t in items):
                 combo.setCurrentText(method)
         for edit in dlg.findChildren(QLineEdit):
-            edit.setText(remark)
+            # C9 起方式下拉可编辑，其内部 QLineEdit 也会被 findChildren 命中；
+            # 只填写独立备注框，避免备注文本被误当方式值导致整批中止
+            if edit.placeholderText() == '留空则不修改':
+                edit.setText(remark)
         return QDialog.Accepted
     exec_behavior['fn'] = _fn
 

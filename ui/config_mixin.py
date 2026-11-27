@@ -8,6 +8,9 @@ from PyQt5.QtWidgets import (QMenu, QDialog, QVBoxLayout, QListWidget,
                              QListWidgetItem, QLabel, QDialogButtonBox, QMessageBox)
 from PyQt5.QtCore import Qt
 
+from core.shipping_validation import (ALLOWED_METHODS, parse_entity_code,
+                                      parse_method_code, validate_config_values)
+
 
 class ConfigMixin:
     """节点配置操作 Mixin"""
@@ -199,10 +202,19 @@ class ConfigMixin:
             True: 变更生效；False: 用户取消（调用方回滚撤销点）
         """
         value = item.text(7)
-        entity_code = value.split('-')[0] if '-' in value else value
         old_entity = node.shipping_entity
         old_method = node.shipping_method
         old_expand = node.expand_status
+
+        # C9：主体只允许已定义代码；非法输入恢复单元格且不生效
+        allowed = set(self._get_all_entity_codes())
+        entity_code = parse_entity_code(value, allowed)
+        if entity_code is None:
+            QMessageBox.warning(
+                self, '提示',
+                f'发运主体“{value}”未在发运主体定义中，请先添加或从下拉选择。')
+            item.setText(7, self._get_entity_display_name(old_entity) if old_entity else '')
+            return False
 
         node.shipping_entity = entity_code
         # 应用自动规则（98→B打捆, 99→C装箱）
@@ -241,9 +253,15 @@ class ConfigMixin:
             True: 变更生效；False: 用户取消（调用方回滚撤销点）
         """
         value = item.text(8)
-        method_code = value[0] if value else ''
         old_method = node.shipping_method
         old_expand = node.expand_status
+
+        # C9：方式仅支持 A/B/C/D；非法输入恢复单元格且不生效
+        method_code = parse_method_code(value)
+        if method_code is None:
+            QMessageBox.warning(self, '提示', '发运方式无效，仅支持 A/B/C/D。')
+            item.setText(8, self._get_method_display_name(old_method) if old_method else '')
+            return False
 
         node.shipping_method = method_code
         if value and old_expand == '是':
@@ -506,6 +524,10 @@ class ConfigMixin:
             node: BOM 节点
             entity: 发运主体代码
         """
+        # C9：主体只能写入已定义代码，非法值不产生任何修改
+        if entity not in set(self._get_all_entity_codes()):
+            QMessageBox.warning(self, '提示', f'发运主体“{entity}”未定义。')
+            return
         # 先捕获快照（不压栈）：B9-2 确认清除子孙配置时，撤销需能回到清除前
         snapshot = self._save_state_snapshot()
         if node.expand_status == '是':
@@ -530,6 +552,10 @@ class ConfigMixin:
             node: BOM 节点
             method: 发运方式代码
         """
+        # C9：方式仅支持 A/B/C/D，非法值不产生任何修改
+        if method not in ALLOWED_METHODS:
+            QMessageBox.warning(self, '提示', f'发运方式“{method}”无效。')
+            return
         # 先捕获快照（不压栈）：B9-2 确认清除子孙配置时，撤销需能回到清除前
         snapshot = self._save_state_snapshot()
         if node.expand_status == '是':
@@ -560,6 +586,29 @@ class ConfigMixin:
                     checked = [node]
         if not checked:
             return
+
+        # C9：快捷设置属于显式写配置，主体/方式必须完整且合法；
+        # 校验位于快照之前，非法输入不产生撤销点、不修改任何节点
+        allowed = set(self._get_all_entity_codes())
+        entity_code = str(entity_code or '').strip()
+        method = parse_method_code(method_code)
+        if entity_code not in allowed:
+            QMessageBox.warning(
+                self, '提示',
+                f'发运主体“{entity_code}”未在发运主体定义中，请先添加或改选。')
+            return
+        if method is None:
+            QMessageBox.warning(
+                self, '提示',
+                f'发运方式“{method_code}”无效，仅支持 A/B/C/D。')
+            return
+        errors, _ = validate_config_values(
+            '否', False, entity_code, method or '', '',
+            allowed_entities=allowed, require_complete=True)
+        if errors:
+            QMessageBox.warning(self, '提示', '\n'.join(errors))
+            return
+
         # 先捕获快照（不压栈），确认通过后再提交；拒绝则整批取消（B9-2）
         snapshot = self._save_state_snapshot()
         if not self._confirm_batch_collapse(checked):
@@ -567,6 +616,8 @@ class ConfigMixin:
         self._push_undo_snapshot(snapshot)
         for node in checked:
             node.shipping_entity = entity_code
+            # C9：显式使用 method_code 参数，不再只依赖 98/99 自动规则
+            node.shipping_method = method
             # 应用自动规则（98→B打捆，99→C装箱）
             from core.entity_config import EntityConfigManager
             EntityConfigManager.apply_auto_rules(node)
@@ -574,7 +625,9 @@ class ConfigMixin:
         self.refresh_tree(preserve_expand_state=True)
         self.update_status_bar()
         entity_name = self._get_entity_display_name(entity_code)
-        self.statusBar().showMessage(f'已设置 {len(checked)} 个节点: {entity_name} + {method_code}')
+        actual_method = checked[0].shipping_method if checked else method
+        self.statusBar().showMessage(
+            f'已设置 {len(checked)} 个节点: {entity_name} + {actual_method}')
 
     def _quick_set_expand(self, value):
         """
@@ -598,6 +651,18 @@ class ConfigMixin:
         if not self._custom_config.get('shipping_entity'):
             self._edit_custom_config()
             return
+        # C9：F4 属于显式写配置，主体+方式必须完整且合法；
+        # 非法时引导重新编辑，不写节点、不压撤销栈
+        cfg = self._custom_config
+        errors, _ = validate_config_values(
+            '否', False, cfg.get('shipping_entity', ''),
+            cfg.get('shipping_method', ''), '',
+            allowed_entities=set(self._get_all_entity_codes()),
+            require_complete=True)
+        if errors:
+            QMessageBox.warning(self, '提示', '\n'.join(errors))
+            self._edit_custom_config()             # 引导重新编辑
+            return
         checked = self.get_checked_nodes()
         if not checked:
             current = self.tree_widget.currentItem()
@@ -612,7 +677,6 @@ class ConfigMixin:
         if not self._confirm_batch_collapse(checked):
             return
         self._push_undo_snapshot(snapshot)
-        cfg = self._custom_config
         for node in checked:
             node.shipping_entity = cfg['shipping_entity']
             node.shipping_method = cfg['shipping_method']
@@ -661,18 +725,25 @@ class ConfigMixin:
 
         dialog.setLayout(layout)
 
-        if dialog.exec_() == QDialog.Accepted:
-            entity = combo_entity.currentData()
-            method = combo_method.currentData()
-            if not entity:
-                QMessageBox.warning(self, '提示', '请选择发运主体！')
+        while True:
+            if dialog.exec_() != QDialog.Accepted:
                 return
-            self._custom_config = {
-                'shipping_entity': entity,
-                'shipping_method': method,
-            }
-            entity_name = self._get_entity_display_name(entity)
-            self.statusBar().showMessage(f'F4配置已更新: {entity_name} + {method}')
+            entity = combo_entity.currentData() or ''
+            method = combo_method.currentData() or ''
+            # C9：主体+方式必须完整且合法；非法时保留已选值，提示后继续编辑
+            errors, _ = validate_config_values(
+                '否', False, entity, method, '',
+                allowed_entities=set(self._get_all_entity_codes()),
+                require_complete=True)
+            if not errors:
+                self._custom_config = {
+                    'shipping_entity': entity,
+                    'shipping_method': method,
+                }
+                entity_name = self._get_entity_display_name(entity)
+                self.statusBar().showMessage(f'F4配置已更新: {entity_name} + {method}')
+                return
+            QMessageBox.warning(self, '提示', '\n'.join(errors))
 
     def _copy_format(self, node):
         """
@@ -742,6 +813,21 @@ class ConfigMixin:
                 skip_maintained += 1
                 continue
             targets.append(node)
+
+        # C9：粘贴“否”格式会写入主体/方式/备注，必须先校验剪贴板配置；
+        # 非法/不完整则整批中止，不修改任何节点（粘贴“是”写入时会清空配置）
+        if not paste_expand:
+            errors, _ = validate_config_values(
+                '否', True, config.get('shipping_entity', ''),
+                config.get('shipping_method', ''), config.get('remark', ''),
+                allowed_entities=set(self._get_all_entity_codes()),
+                require_complete=True)
+            if errors:
+                QMessageBox.warning(
+                    self, '提示',
+                    '剪贴板中的发运配置不完整或含非法值，已取消粘贴：\n'
+                    + '\n'.join(errors))
+                return
 
         if targets:
             self._save_state()

@@ -6,10 +6,13 @@
 
 from PyQt5.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout,
                              QLabel, QLineEdit, QComboBox, QVBoxLayout,
-                             QHBoxLayout, QGroupBox, QPushButton, QWidget)
+                             QHBoxLayout, QGroupBox, QPushButton, QWidget,
+                             QMessageBox)
 from PyQt5.QtCore import Qt
 
 from models.bom_node import BOMNode, get_entity_name
+from core.entity_config import EntityConfigManager
+from core.shipping_validation import validate_config_values
 from utils.helpers import format_quantity
 
 
@@ -60,21 +63,45 @@ class ConfigDialog(QDialog):
         # 是否展开
         self.combo_expand = QComboBox()
         self.combo_expand.addItems(['是', '否'])
-        self.combo_expand.setCurrentText(self.node.expand_status)
+        if self.node.expand_status in ('是', '否'):
+            self.combo_expand.setCurrentText(self.node.expand_status)
+        else:
+            # 空/非法历史值也要显式呈现，避免默认“是”静默改写原值
+            label = (f'{self.node.expand_status}（无效）'
+                     if self.node.expand_status else '（未设置）')
+            self.combo_expand.addItem(label)
+            self.combo_expand.setCurrentText(label)
         self.combo_expand.currentTextChanged.connect(self.on_expand_changed)
         config_layout.addRow('是否展开:', self.combo_expand)
 
-        # 发运主体
+        # 发运主体：只允许已定义代码，历史未定义值显示为“未定义”并在确定时拦截
+        self._entity_map = EntityConfigManager().get_entity_map()  # {code: "code-name"}
+        self._allowed_entities = set(self._entity_map)
         self.combo_entity = QComboBox()
-        self.combo_entity.setEditable(True)
-        self.combo_entity.addItems([''] + self.get_entity_list())
-        self.combo_entity.setCurrentText(self.node.shipping_entity)
+        self.combo_entity.setEditable(False)
+        self.combo_entity.addItem('', '')
+        for code in sorted(self._entity_map):
+            self.combo_entity.addItem(self._entity_map[code], code)
+        idx = self.combo_entity.findData(self.node.shipping_entity)
+        if idx < 0 and self.node.shipping_entity:
+            self.combo_entity.addItem(
+                f'{self.node.shipping_entity}-未定义', self.node.shipping_entity)
+            idx = self.combo_entity.count() - 1
+        self.combo_entity.setCurrentIndex(max(idx, 0))
         config_layout.addRow('发运主体:', self.combo_entity)
 
         # 发运方式
         self.combo_method = QComboBox()
-        self.combo_method.addItems(['', 'A-散装', 'B-打捆', 'C-装箱', 'D-特殊'])
-        self.combo_method.setCurrentText(self._get_method_display(self.node.shipping_method))
+        self.combo_method.addItem('', '')
+        for code, label in (('A', 'A-散装'), ('B', 'B-打捆'),
+                            ('C', 'C-装箱'), ('D', 'D-特殊')):
+            self.combo_method.addItem(label, code)
+        idx = self.combo_method.findData(self.node.shipping_method)
+        if idx < 0 and self.node.shipping_method:
+            self.combo_method.addItem(
+                f'{self.node.shipping_method}-无效', self.node.shipping_method)
+            idx = self.combo_method.count() - 1
+        self.combo_method.setCurrentIndex(max(idx, 0))
         config_layout.addRow('发运方式:', self.combo_method)
 
         # 备注
@@ -119,29 +146,6 @@ class ConfigDialog(QDialog):
         # 更新UI状态
         self.on_expand_changed(self.combo_expand.currentText())
 
-    def get_entity_list(self):
-        """获取发运主体列表（动态加载，与主窗口保持一致）"""
-        from core.entity_config import EntityConfigManager
-        entity_mgr = EntityConfigManager()
-        entity_map = entity_mgr.get_entity_map()  # {code: "code-name"}
-        return [entity_map[code] for code in sorted(entity_map.keys())]
-
-    def _get_method_display(self, method_code: str) -> str:
-        """获取发运方式显示文本"""
-        method_map = {
-            'A': 'A-散装',
-            'B': 'B-打捆',
-            'C': 'C-装箱',
-            'D': 'D-特殊'
-        }
-        return method_map.get(method_code, '')
-
-    def _get_method_code(self, display_text: str) -> str:
-        """从显示文本获取发运方式代码"""
-        if display_text and '-' in display_text:
-            return display_text[0]
-        return ''
-
     def on_expand_changed(self, text):
         """是否展开状态改变"""
         is_expand = (text == '是')
@@ -151,33 +155,50 @@ class ConfigDialog(QDialog):
         self.combo_method.setEnabled(not is_expand)
         self.edit_remark.setEnabled(not is_expand)
 
-        # 如果选择"是"，清空发运配置
+        # 如果选择"是"，清空发运配置（含备注，避免残留备注与节点语义不一致）
         if is_expand:
-            self.combo_entity.setCurrentText('')
-            self.combo_method.setCurrentText('')
+            self.combo_entity.setCurrentIndex(0)
+            self.combo_method.setCurrentIndex(0)
+            self.edit_remark.clear()
 
     def clear_config(self):
-        """清空配置"""
-        self.combo_expand.setCurrentText('是')
-        self.combo_entity.setCurrentText('')
-        self.combo_method.setCurrentText('')
+        """清空配置：叶子不能置“是”，统一置“否”"""
+        target = '是' if self.node.children else '否'
+        self.combo_expand.setCurrentText(target)
+        self.combo_entity.setCurrentIndex(0)
+        self.combo_method.setCurrentIndex(0)
         self.edit_remark.clear()
 
     def accept(self):
-        """确认保存"""
-        # 获取发运方式代码
-        method_display = self.combo_method.currentText()
-        method_code = self._get_method_code(method_display)
+        """确认保存（先校验，通过后才写节点）"""
+        expand = self.combo_expand.currentText()
+        if expand == '是':
+            entity, method, remark = '', '', ''
+        else:
+            entity = self.combo_entity.currentData() or ''
+            # 方式统一大写，兼容历史小写值；非法值交由下方校验拦截
+            method = (self.combo_method.currentData() or '').strip().upper()
+            remark = self.edit_remark.text()
 
-        # 获取发运主体代码（去掉后面的名称）
-        entity_text = self.combo_entity.currentText()
-        entity_code = entity_text.split('-')[0] if entity_text and '-' in entity_text else entity_text
+        errors, _warnings = validate_config_values(
+            expand, bool(self.node.children), entity, method, remark,
+            allowed_entities=self._allowed_entities, require_complete=False)
+        if errors:
+            QMessageBox.warning(self, '配置无效', '\n'.join(errors))
+            text = ' '.join(errors)
+            if '是否展开' in text:
+                self.combo_expand.setFocus()
+            elif '发运主体' in text:
+                self.combo_entity.setFocus()
+            elif '发运方式' in text:
+                self.combo_method.setFocus()
+            return                       # 不写节点、不 calculate、不 accept
 
         # 更新节点配置
-        self.node.expand_status = self.combo_expand.currentText()
-        self.node.shipping_entity = entity_code
-        self.node.shipping_method = method_code
-        self.node.remark = self.edit_remark.text()
+        self.node.expand_status = expand
+        self.node.shipping_entity = entity
+        self.node.shipping_method = method
+        self.node.remark = remark
 
         # 重新计算最终数量
         self.node.calculate_final_quantity()

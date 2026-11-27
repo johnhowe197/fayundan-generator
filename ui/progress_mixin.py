@@ -131,15 +131,18 @@ class ProgressMixin:
             QMessageBox.warning(self, '警告', '没有可保存的数据！')
             return False
 
+        # 构造无 I/O；默认目录按需创建，失败不影响用户保存到其他可写路径
+        progress_mgr = ProgressFileManager()
         if hasattr(self, '_last_progress_path') and self._last_progress_path:
             candidate = Path(self._last_progress_path)
         else:
-            # 默认保存目录指向可写应用目录（打包后为 EXE 所在目录/progress）
-            from utils.helpers import get_writable_app_dir
-            progress_dir = get_writable_app_dir() / 'progress'
-            progress_dir.mkdir(parents=True, exist_ok=True)
             project_id = self.tree_builder.project_id or '未命名项目'
-            default_name = str(progress_dir / f'{project_id}_工作进度.xlsx')
+            if progress_mgr.ensure_progress_dir():
+                default_name = str(
+                    progress_mgr.progress_dir / f'{project_id}_工作进度.xlsx')
+            else:
+                # 默认目录不可写：只给裸文件名，由用户在对话框中选择可写位置
+                default_name = f'{project_id}_工作进度.xlsx'
 
             file_path, _ = QFileDialog.getSaveFileName(
                 self, '保存工作进度', default_name,
@@ -150,11 +153,12 @@ class ProgressMixin:
             # B5：先保存在局部变量，只有写盘成功后才缓存到 _last_progress_path
             candidate = Path(file_path)
 
-        # C5：无论来自缓存路径还是对话框，进度文件统一为 .xlsx
-        # （旧 .xls 缓存路径会在本次保存时迁移为 .xlsx）
-        candidate = Path(ensure_suffix(str(candidate), '.xlsx'))
-
         try:
+            # C5：无论来自缓存路径还是对话框，进度文件统一为 .xlsx
+            # （旧 .xls 缓存路径会在本次保存时迁移为 .xlsx）；
+            # 病理路径在此抛 ValueError，走“保存失败”且不缓存路径
+            candidate = Path(ensure_suffix(str(candidate), '.xlsx'))
+
             project_info = {
                 '项目名称': self.edit_project_name.text() if hasattr(self, 'edit_project_name') else '',
                 '项目图号': self.edit_project_drawing.text() if hasattr(self, 'edit_project_drawing') else '',
@@ -163,7 +167,6 @@ class ProgressMixin:
                 '审核': self.edit_reviewer.text() if hasattr(self, 'edit_reviewer') else '',
             }
 
-            progress_mgr = ProgressFileManager()
             total, visible, hidden = progress_mgr.save(
                 str(candidate),
                 self.tree_builder.all_nodes,

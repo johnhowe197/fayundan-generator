@@ -17,6 +17,15 @@ from core.shipping_sort import (
 FORMULA_PREFIXES = ('=', '+', '-', '@')
 
 
+def sanitize_formula_text(value):
+    """CSV/文本导出：对 = + - @ 开头的文本加前导单引号，已加过则不重复。"""
+    if (isinstance(value, str) and value
+            and value[0] in FORMULA_PREFIXES
+            and not value.startswith("'")):
+        return "'" + value
+    return value
+
+
 class ShippingExporter:
     """发运单导出器"""
 
@@ -359,11 +368,7 @@ class ShippingExporter:
         sanitized = df.copy()
 
         def escape(value):
-            if (isinstance(value, str) and value
-                    and value[0] in FORMULA_PREFIXES
-                    and not value.startswith("'")):
-                return "'" + value
-            return value
+            return sanitize_formula_text(value)
 
         for col in sanitized.columns:
             # 兼容 object 与 pandas 字符串扩展 dtype（StringDtype）

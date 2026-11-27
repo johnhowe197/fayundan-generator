@@ -13,6 +13,7 @@ from core.calculator import ShippingCalculator
 from core.exporter import ShippingExporter
 from core.shipping_sort import (
     GROUP_TITLE_MATERIAL, PREVIEW_COLUMNS, build_grouped_frame)
+from core.shipping_validation import validate_shipping_config
 from utils.helpers import ensure_suffix
 
 
@@ -156,28 +157,14 @@ class PreviewMixin:
             if self._is_node_hidden(node):
                 hidden_count += 1
                 continue
-
-            if not node.children:
-                if node.expand_status == '是':
-                    errors.append(f"{node.material_id} - {node.name}（叶子节点不应设置'是否展开=是'）")
-                elif not node.shipping_entity or not node.shipping_method:
-                    missing = []
-                    if not node.shipping_entity:
-                        missing.append('发运主体')
-                    if not node.shipping_method:
-                        missing.append('发运方式')
-                    warnings.append(f"{node.material_id} - {node.name}（缺少: {', '.join(missing)}）")
-            else:
-                if not node.expand_status:
-                    errors.append(f"{node.material_id} - {node.name}（未设置'是否展开'）")
-                elif node.expand_status == '否':
-                    if not node.shipping_entity or not node.shipping_method:
-                        missing = []
-                        if not node.shipping_entity:
-                            missing.append('发运主体')
-                        if not node.shipping_method:
-                            missing.append('发运方式')
-                        warnings.append(f"{node.material_id} - {node.name}（'是否展开=否'但缺少: {', '.join(missing)}）")
+            # 复用统一校验规则；allowed_entities 使用模块默认值
+            # （EntityConfigManager 静态缓存），避免主窗口 entity_map 为空时
+            # 回退到不完整的默认列表而误报“未定义”
+            node_errors, node_warnings = validate_shipping_config(
+                node, require_complete=False)
+            prefix = f'{node.material_id} - {node.name}'
+            errors.extend(f'{prefix}（{msg}）' for msg in node_errors)
+            warnings.extend(f'{prefix}（{msg}）' for msg in node_warnings)
 
         if not errors and not warnings:
             QMessageBox.information(self, '检验通过',
@@ -280,9 +267,10 @@ class PreviewMixin:
         )
 
         if file_path:
-            # C5：Excel 内容必须写入 .xlsx 文件（无后缀/错误后缀自动补全替换）
-            file_path = ensure_suffix(file_path, '.xlsx')
             try:
+                # C5：Excel 内容必须写入 .xlsx 文件（无后缀/错误后缀自动补全替换）；
+                # 目录/空名等病理输入在此抛 ValueError，由“导出失败”统一兜底
+                file_path = ensure_suffix(file_path, '.xlsx')
                 project_name = self.edit_project_name.text() if hasattr(self, 'edit_project_name') else ''
                 project_drawing = self.edit_project_drawing.text() if hasattr(self, 'edit_project_drawing') else ''
                 construction_no = self.edit_project_construction.text() if hasattr(self, 'edit_project_construction') else ''
@@ -343,9 +331,10 @@ class PreviewMixin:
         )
 
         if file_path:
-            # C5：CSV 内容必须写入 .csv 文件（无后缀/错误后缀自动补全替换）
-            file_path = ensure_suffix(file_path, '.csv')
             try:
+                # C5：CSV 内容必须写入 .csv 文件（无后缀/错误后缀自动补全替换）；
+                # 目录/空名等病理输入在此抛 ValueError，由“导出失败”统一兜底
+                file_path = ensure_suffix(file_path, '.csv')
                 exporter = ShippingExporter()
                 # 忙碌状态仅包写文件；QFileDialog 在 with 前（主线程模态）
                 with self._busy('正在导出CSV...'):

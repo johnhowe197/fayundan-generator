@@ -11,6 +11,7 @@ import sys
 import os
 import traceback
 import logging
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 # 统一控制台编码，避免中文乱码
@@ -43,19 +44,44 @@ if getattr(sys, 'frozen', False):
 else:
     app_data_dir = app_dir
 
+
+def _setup_logging(log_file, debug=None):
+    """配置日志：文件轮转 + 控制台同格式同级别
+
+    默认 INFO；环境变量 FAYUNDAN_DEBUG=1/true/yes/on 时开启 DEBUG。
+    文件 handler 创建失败（只读目录）不阻断启动，回退为仅控制台输出。
+    """
+    if debug is None:
+        debug = os.environ.get('FAYUNDAN_DEBUG', '').strip().lower() in (
+            '1', 'true', 'yes', 'on')
+    level = logging.DEBUG if debug else logging.INFO
+    fmt = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
+
+    handlers = []
+    try:
+        file_handler = RotatingFileHandler(
+            str(log_file), maxBytes=5 * 1024 * 1024,
+            backupCount=3, encoding='utf-8')
+        file_handler.setLevel(level)
+        file_handler.setFormatter(fmt)
+        handlers.append(file_handler)
+    except OSError as e:
+        # 只读目录不能阻断启动：控制台仍可用；windowed 模式 sys.stderr 可能为 None
+        if sys.stderr is not None:
+            print(f'警告: 无法写入日志文件 {log_file}（{e}），仅输出到控制台',
+                  file=sys.stderr)
+
+    console_handler = logging.StreamHandler(sys.stdout)
+    console_handler.setLevel(level)
+    console_handler.setFormatter(fmt)
+    handlers.append(console_handler)
+
+    logging.basicConfig(level=level, handlers=handlers, force=True)
+
+
 # 设置日志
 log_file = app_data_dir / "error.log"
-logging.basicConfig(
-    filename=str(log_file),
-    level=logging.DEBUG,
-    format='%(asctime)s - %(levelname)s - %(message)s',
-    encoding='utf-8'
-)
-
-# 同时输出到控制台
-console_handler = logging.StreamHandler(sys.stdout)
-console_handler.setLevel(logging.DEBUG)
-logging.getLogger().addHandler(console_handler)
+_setup_logging(log_file)
 
 if _stdout_wrap_error is not None:
     logging.debug(f'控制台输出编码包装失败（不影响主流程）: {_stdout_wrap_error}')

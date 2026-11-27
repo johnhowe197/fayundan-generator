@@ -135,29 +135,72 @@ def format_quantity(value) -> str:
     return str(int(f)) if f.is_integer() else f'{f:g}'
 
 
+# 可安全替换的文档后缀：只有这些后缀会被目标后缀替换，
+# 其余后缀（版本号/多段后缀等）一律追加，避免 "发运单 v2.3" → "发运单 v2.xlsx"
+DOCUMENT_SUFFIXES = {'.xlsx', '.xls', '.xlsm', '.csv', '.txt', '.pdf'}
+
+
 def ensure_suffix(path, suffix: str) -> str:
     """确保文件路径带指定后缀（C5）
 
-    - 路径为空：原样返回空串；
-    - 后缀已匹配（大小写不敏感）：保留用户原路径；
-    - 无后缀或后缀不同：补全/替换为目标后缀。
     Args:
         path: 用户选择的文件路径（str 或 Path）
         suffix: 目标后缀，可带或不带前导点（'.xlsx' / 'xlsx'）
+
     Returns:
         规范化后的字符串路径
+
+    异常:
+        ValueError: 路径是目录、末段为 '.'/'..'、文件名为空、
+                    文件名仅由点/空格组成、目标后缀无有效字符
+
+    兼容:
+        path 为 None/'' -> ''
+        suffix 为空 -> str(path) 原样返回
+        path 已是目标后缀（大小写不敏感）-> 保留原路径（仅剥除尾点/尾空格）
     """
-    if not path:
+    raw = '' if path is None else str(path)
+    if not raw:
         return ''
-    suffix = str(suffix or '').strip()
-    if not suffix:
-        return str(path)
-    if not suffix.startswith('.'):
-        suffix = '.' + suffix
-    p = Path(path)
-    if p.suffix.lower() == suffix.lower():
-        return str(path)
-    return str(p.with_suffix(suffix))
+    target = str(suffix or '').strip()
+    if not target:
+        return raw
+    if not target.startswith('.'):
+        target = '.' + target
+    if not target.strip('.'):
+        raise ValueError(f'目标后缀无效：{suffix!r}')
+
+    # 目录判定：统一分隔符后检查末尾斜杠与末段 '.'/'..'，
+    # 避免 Path.with_suffix 把目录当成文件名补后缀（如 C:/dir/ → C:/dir.xlsx）
+    normalized = raw.replace('\\', '/')
+    tail = normalized.rstrip('/')
+    last = tail.rsplit('/', 1)[-1] if tail else ''
+    if normalized.endswith('/') or last in ('.', '..'):
+        raise ValueError(f'保存路径不能是目录：{raw}')
+
+    p = Path(raw)
+    name = p.name
+    if not name:
+        raise ValueError(f'保存路径缺少文件名：{raw}')
+    if p.is_dir():
+        raise ValueError(f'保存路径是已存在的目录：{raw}')
+
+    # Windows 文件名不允许尾点和尾空格，先剥除再判断后缀
+    stem = name.rstrip(' .')
+    if not stem:
+        raise ValueError(f'保存路径缺少有效文件名：{raw}')
+
+    current = Path(stem).suffix
+    if current.lower() == target.lower():
+        new_name = stem                   # 尾点被剥除时也要重建
+    elif current.lower() in DOCUMENT_SUFFIXES:
+        new_name = stem[:-len(current)] + target
+    else:
+        new_name = stem + target          # 版本号/多段后缀：追加，不替换
+
+    if new_name == name:
+        return raw
+    return str(Path(p.parent) / new_name)
 
 
 def format_number(num: float, decimals: int = 2) -> str:

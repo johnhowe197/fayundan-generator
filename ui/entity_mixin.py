@@ -15,6 +15,7 @@ from PyQt5.QtCore import Qt
 
 from core.bom_parser import read_csv_any_encoding
 from core.entity_config import EntityConfigManager
+from core.exporter import sanitize_formula_text
 from utils.helpers import ensure_suffix
 
 
@@ -592,29 +593,53 @@ class EntityMixin:
         )
 
         if file_path:
-            # C5：手输的可识别后缀优先（Q8），否则按当前筛选器补全/替换后缀
-            target_suffix = (
-                '.csv' if 'csv' in (selected_filter or '').lower() else '.xlsx')
-            current_suffix = Path(file_path).suffix.lower()
-            if current_suffix == '.csv':
-                target_suffix = '.csv'
-            elif current_suffix in ('.xlsx', '.xls'):
-                target_suffix = '.xlsx'
-            file_path = ensure_suffix(file_path, target_suffix)
             try:
-                data = []
+                # C5：手输的可识别后缀优先（Q8），否则按当前筛选器补全/替换后缀；
+                # 后缀计算与补全整体移入 try，病理路径走“导出失败”
+                target_suffix = (
+                    '.csv' if 'csv' in (selected_filter or '').lower() else '.xlsx')
+                current_suffix = Path(file_path).suffix.lower()
+                if current_suffix == '.csv':
+                    target_suffix = '.csv'
+                elif current_suffix in ('.xlsx', '.xls'):
+                    target_suffix = '.xlsx'
+                file_path = ensure_suffix(file_path, target_suffix)
+
+                # 一次性收集原始文本（保留前导零/等号原文）
+                rows = []
                 for row in range(table.rowCount()):
                     code = table.item(row, 0).text() if table.item(row, 0) else ''
                     name = table.item(row, 1).text() if table.item(row, 1) else ''
                     desc = table.item(row, 2).text() if table.item(row, 2) else ''
-                    data.append({'代码': code, '名称': name, '说明': desc})
-
-                df = pd.DataFrame(data)
+                    rows.append((code, name, desc))
 
                 if Path(file_path).suffix.lower() == '.csv':
+                    # CSV：复用公式转义（= + - @ 开头加前导单引号）
+                    data = [{'代码': sanitize_formula_text(code),
+                             '名称': sanitize_formula_text(name),
+                             '说明': sanitize_formula_text(desc)}
+                            for code, name, desc in rows]
+                    df = pd.DataFrame(data, columns=['代码', '名称', '说明'])
                     df.to_csv(file_path, index=False, encoding='utf-8-sig')
                 else:
-                    df.to_excel(file_path, index=False, engine='openpyxl')
+                    # Excel：openpyxl 直写并强制字符串类型，禁止公式识别；
+                    # 不加前导单引号，与 B6 Excel 口径一致
+                    from openpyxl import Workbook
+                    wb = Workbook()
+                    ws = wb.active
+                    ws.title = '发运主体'
+                    for col, header in enumerate(['代码', '名称', '说明'], 1):
+                        cell = ws.cell(1, col)
+                        cell.value = header
+                        cell.data_type = 's'
+                        cell.number_format = '@'
+                    for r, (code, name, desc) in enumerate(rows, 2):
+                        for col, value in enumerate((code, name, desc), 1):
+                            cell = ws.cell(r, col)
+                            cell.value = '' if value is None else str(value)
+                            cell.data_type = 's'      # 关键：覆盖 openpyxl 的公式识别
+                            cell.number_format = '@'
+                    wb.save(str(file_path))
 
                 QMessageBox.information(self, '成功', f'模板已导出到:\n{file_path}')
             except Exception as e:

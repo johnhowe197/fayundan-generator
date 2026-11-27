@@ -54,6 +54,31 @@ def parse_level(value) -> int:
     raise ValueError(f"无法识别的层号：{value!r}")
 
 
+def read_csv_any_encoding(file_path, dtype=None) -> pd.DataFrame:
+    """依次尝试常见编码读取 CSV（C3）
+
+    按 UTF-8-sig → GBK → GB18030 回退，兼容 ERP 导出的中文 CSV。
+    Args:
+        file_path: CSV 文件路径（str 或 Path）
+        dtype: 可选，传给 pandas 的列类型映射（ID 列需指定 str）
+    Returns:
+        DataFrame
+    Raises:
+        ValueError: 三种编码均无法解码，错误信息包含文件名
+    """
+    path = Path(file_path)
+    last_err = None
+    for enc in ('utf-8-sig', 'gbk', 'gb18030'):
+        try:
+            return pd.read_csv(path, encoding=enc, dtype=dtype)
+        except UnicodeDecodeError as e:
+            last_err = e
+            continue
+    raise ValueError(
+        f"无法识别CSV文件编码（已尝试 UTF-8/GBK/GB18030）：{path.name}"
+    ) from last_err
+
+
 class BOMParser:
     """BOM数据解析器"""
 
@@ -373,7 +398,7 @@ class BOMParser:
 
     def _read_csv_any_encoding(self, file_path: Path, dtype=None) -> pd.DataFrame:
         """
-        依次尝试常见编码读取CSV
+        依次尝试常见编码读取CSV（C3：委托给模块级共享函数）
 
         很多ERP系统的CSV导出为 GBK/GB18030 编码，直接按 UTF-8 读取会抛
         UnicodeDecodeError。此处按 UTF-8 → GBK → GB18030 顺序回退解码。
@@ -385,16 +410,7 @@ class BOMParser:
         Returns:
             读取的DataFrame
         """
-        last_err = None
-        for enc in ('utf-8-sig', 'gbk', 'gb18030'):
-            try:
-                return pd.read_csv(file_path, encoding=enc, dtype=dtype)
-            except UnicodeDecodeError as e:
-                last_err = e
-                continue
-        raise ValueError(
-            f"无法识别CSV文件编码（已尝试 UTF-8/GBK/GB18030）：{file_path.name}"
-        ) from last_err
+        return read_csv_any_encoding(file_path, dtype=dtype)
 
     def parse(self, file_path: str, project_id: Optional[str] = None) -> pd.DataFrame:
         """

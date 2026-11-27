@@ -135,6 +135,31 @@ def format_quantity(value) -> str:
     return str(int(f)) if f.is_integer() else f'{f:g}'
 
 
+def ensure_suffix(path, suffix: str) -> str:
+    """确保文件路径带指定后缀（C5）
+
+    - 路径为空：原样返回空串；
+    - 后缀已匹配（大小写不敏感）：保留用户原路径；
+    - 无后缀或后缀不同：补全/替换为目标后缀。
+    Args:
+        path: 用户选择的文件路径（str 或 Path）
+        suffix: 目标后缀，可带或不带前导点（'.xlsx' / 'xlsx'）
+    Returns:
+        规范化后的字符串路径
+    """
+    if not path:
+        return ''
+    suffix = str(suffix or '').strip()
+    if not suffix:
+        return str(path)
+    if not suffix.startswith('.'):
+        suffix = '.' + suffix
+    p = Path(path)
+    if p.suffix.lower() == suffix.lower():
+        return str(path)
+    return str(p.with_suffix(suffix))
+
+
 def format_number(num: float, decimals: int = 2) -> str:
     """
     格式化数字

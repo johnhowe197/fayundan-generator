@@ -4,6 +4,8 @@
 提供发运主体定义的查看、编辑、预设管理等界面功能
 """
 
+from pathlib import Path
+
 from PyQt5.QtWidgets import (QDialog, QTableWidget, QTableWidgetItem,
                              QHeaderView, QMessageBox, QFileDialog,
                              QComboBox, QLabel, QPushButton, QHBoxLayout,
@@ -11,7 +13,9 @@ from PyQt5.QtWidgets import (QDialog, QTableWidget, QTableWidgetItem,
 from PyQt5.QtGui import QColor
 from PyQt5.QtCore import Qt
 
+from core.bom_parser import read_csv_any_encoding
 from core.entity_config import EntityConfigManager
+from utils.helpers import ensure_suffix
 
 
 def _cell_text(value) -> str:
@@ -582,12 +586,21 @@ class EntityMixin:
         """导出发运主体模板"""
         import pandas as pd
 
-        file_path, _ = QFileDialog.getSaveFileName(
+        file_path, selected_filter = QFileDialog.getSaveFileName(
             self, '导出发运主体模板', '发运主体模板.xlsx',
             'Excel文件 (*.xlsx);;CSV文件 (*.csv)'
         )
 
         if file_path:
+            # C5：手输的可识别后缀优先（Q8），否则按当前筛选器补全/替换后缀
+            target_suffix = (
+                '.csv' if 'csv' in (selected_filter or '').lower() else '.xlsx')
+            current_suffix = Path(file_path).suffix.lower()
+            if current_suffix == '.csv':
+                target_suffix = '.csv'
+            elif current_suffix in ('.xlsx', '.xls'):
+                target_suffix = '.xlsx'
+            file_path = ensure_suffix(file_path, target_suffix)
             try:
                 data = []
                 for row in range(table.rowCount()):
@@ -598,7 +611,7 @@ class EntityMixin:
 
                 df = pd.DataFrame(data)
 
-                if file_path.endswith('.csv'):
+                if Path(file_path).suffix.lower() == '.csv':
                     df.to_csv(file_path, index=False, encoding='utf-8-sig')
                 else:
                     df.to_excel(file_path, index=False, engine='openpyxl')
@@ -619,8 +632,9 @@ class EntityMixin:
         if file_path:
             try:
                 # 代码列按字符串读取，避免 "01" 被读成整数 1 丢失前导零（A9）
-                if file_path.endswith('.csv'):
-                    df = pd.read_csv(file_path, encoding='utf-8-sig', dtype=str)
+                # C3：CSV 使用共享编码回退函数，兼容 ERP 的 GBK/GB18030 导出
+                if Path(file_path).suffix.lower() == '.csv':
+                    df = read_csv_any_encoding(file_path, dtype=str)
                 else:
                     df = pd.read_excel(file_path, dtype=str)
 

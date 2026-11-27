@@ -12,7 +12,7 @@ from typing import Dict, List, Optional
 from pathlib import Path
 
 from models.bom_node import BOMNode
-from core.bom_parser import parse_level
+from core.bom_parser import parse_level, read_csv_any_encoding
 
 
 def _safe_cell_text(value) -> str:
@@ -164,10 +164,10 @@ class TreeBuilder:
         else:
             self.project_id = ""
 
-        # ---- 预处理：标记哪些物料是父节点 ----
+        # ---- 预处理：标记哪些物料是父节点（C6：必须与节点一样走 _norm_id） ----
         parent_materials = set()
         for _, row in df.iterrows():
-            pid = str(row.get('父物料号', '')).strip()
+            pid = _norm_id(row.get('父物料号', ''))
             if pid:
                 parent_materials.add(pid)
 
@@ -176,6 +176,10 @@ class TreeBuilder:
 
         # 追踪每个物料最近一次作为父节点时的唯一 key
         last_parent_key_for = {}  # material_id -> unique_key
+
+        # C6：按 (规范化物料号, 层级) 建索引，替代 self.nodes 全表回退扫描。
+        # 列表保持行序，取 [0] 与旧实现“第一个匹配项”等价。
+        level_index: Dict[tuple, List[str]] = {}
 
         node_counter = 0  # 全局唯一 ID
 
@@ -222,23 +226,21 @@ class TreeBuilder:
             node_counter += 1
             self.nodes[unique_key] = node
             self.all_nodes.append(node)
+            level_index.setdefault((material_id, child_level), []).append(unique_key)
 
             # 父节点查找
             if not parent_id:
                 parent_key_map[unique_key] = None
             else:
+                # 1) 既有语义：最近一次出现的同名父物料（不校验层级，保持行序语义）
                 parent_key = last_parent_key_for.get(parent_id)
                 if parent_key is not None:
                     parent_key_map[unique_key] = parent_key
                 else:
-                    # 父节点是顶层节点（不在 parent_materials 中）
-                    # 用 material_id 找到它的 unique_key
-                    for uk, n in self.nodes.items():
-                        if n.material_id == parent_id and n.level == child_level - 1:
-                            parent_key_map[unique_key] = uk
-                            break
-                    else:
-                        parent_key_map[unique_key] = None
+                    # 2) 回退：按 (父物料号, child_level-1) 取行序第一个候选；
+                    #    旧实现是对 self.nodes 全表扫描，二者等价但此处 O(1)
+                    candidates = level_index.get((parent_id, child_level - 1), [])
+                    parent_key_map[unique_key] = candidates[0] if candidates else None
 
             # 只有当该物料是父节点时才更新映射
             if material_id in parent_materials:
@@ -409,7 +411,7 @@ class TreeBuilder:
         # ID 列强制字符串，避免长物料号被推断为数值丢失精度（A7）
         id_dtype = {'子物料号': str, '父物料号': str}
         if file_path.suffix.lower() == '.csv':
-            df = pd.read_csv(file_path, encoding='utf-8-sig', dtype=id_dtype)
+            df = read_csv_any_encoding(file_path, dtype=id_dtype)
         elif file_path.suffix.lower() in ['.xlsx', '.xls']:
             df = pd.read_excel(file_path, dtype=id_dtype)
         else:
@@ -429,7 +431,7 @@ class TreeBuilder:
         # ID 列强制字符串，避免 "12345.0" 之类的数值读入导致匹配失败（A6）
         id_dtype = {'父物料号': str, '物料号': str}
         if file_path.suffix.lower() == '.csv':
-            config_df = pd.read_csv(file_path, encoding='utf-8-sig', dtype=id_dtype)
+            config_df = read_csv_any_encoding(file_path, dtype=id_dtype)
         elif file_path.suffix.lower() in ['.xlsx', '.xls']:
             config_df = pd.read_excel(file_path, dtype=id_dtype)
         else:

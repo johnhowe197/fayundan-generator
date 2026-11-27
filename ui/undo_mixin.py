@@ -59,15 +59,17 @@ class UndoMixin:
             }
 
         tree_structure = []
-        root_key = None
         for node in self.tree_builder.all_nodes:
             children_keys = [self._node_key(c) for c in node.children]
             tree_structure.append({
                 'node_key': self._node_key(node),
                 'children_keys': children_keys,
             })
-            if node.level == 0 or not node.parent_id:
-                root_key = self._node_key(node)
+
+        # C2：快照根以当前实际 root 为准，与建树“第一个根”规则一致；
+        # 多根文件不得因 all_nodes 顺序把 root_key 覆盖为最后一个顶级节点。
+        root = self.tree_builder.root
+        root_key = root.uid if root is not None else None
 
         return {
             'node_data': node_data,

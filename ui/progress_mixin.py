@@ -9,6 +9,7 @@ from PyQt5.QtWidgets import QFileDialog, QMessageBox
 
 from core.progress_config import ProgressFileManager
 from core.tree_builder import TreeBuilder
+from utils.helpers import ensure_suffix
 
 
 class ProgressMixin:
@@ -148,6 +149,10 @@ class ProgressMixin:
                 return False  # 用户取消保存
             # B5：先保存在局部变量，只有写盘成功后才缓存到 _last_progress_path
             candidate = Path(file_path)
+
+        # C5：无论来自缓存路径还是对话框，进度文件统一为 .xlsx
+        # （旧 .xls 缓存路径会在本次保存时迁移为 .xlsx）
+        candidate = Path(ensure_suffix(str(candidate), '.xlsx'))
 
         try:
             project_info = {

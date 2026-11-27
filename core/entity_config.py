@@ -282,20 +282,41 @@ class EntityConfigManager:
             with open(path, 'r', encoding='utf-8-sig') as f:
                 return json.load(f)
         except Exception as e:
-            self._backup_corrupt_file(path)
+            backup = self._backup_corrupt_file(path)
+            note = self._backup_result_text(backup)
             self.last_load_error = (
-                f'读取 {path.name} 失败（{e}），原文件已备份为 .corrupt.*.bak，'
+                f'读取 {path.name} 失败（{e}），{note}，'
                 '本次使用默认配置')
             logging.error(self.last_load_error)
             return None
 
     @staticmethod
+    def _backup_result_text(backup: Optional[Path]) -> str:
+        """生成损坏文件备份结果文案（R7）：不得在备份失败时谎报已备份
+
+        失败文案固定为需求约定的“备份失败，原文件保留”，调用方的
+        last_load_error 已包含文件名，避免在固定短语中间插入变量名。
+        """
+        if backup is None:
+            return '备份失败，原文件保留'
+        return f'原文件已备份为 {backup.name}'
+
+    @staticmethod
     def _is_valid_definitions(entities) -> bool:
-        """校验定义结构：必须是 [(code, name, desc), ...] 序列"""
+        """校验定义结构：必须是 [(code, name, desc), ...]，且三项均为字符串
+
+        code 必须可哈希且可安全用于集合/字典键；非字符串（list/dict/int/None）
+        一律视为损坏配置，交给 load_definitions 备份并回退默认值（R4）。
+        """
         if not isinstance(entities, list):
             return False
         for item in entities:
             if not isinstance(item, (list, tuple)) or len(item) != 3:
+                return False
+            code, name, desc = item
+            if not (isinstance(code, str)
+                    and isinstance(name, str)
+                    and isinstance(desc, str)):
                 return False
         return True
 
@@ -312,10 +333,11 @@ class EntityConfigManager:
         if entities is not None and not self._is_valid_definitions(entities):
             # 合法 JSON 但结构不对（如顶层是 dict）：同样备份并回退默认值，
             # 避免后续 {code for code,name,desc in entities} 抛未捕获异常
-            self._backup_corrupt_file(self._entity_file)
+            backup = self._backup_corrupt_file(self._entity_file)
+            note = self._backup_result_text(backup)
             self.last_load_error = (
                 f'{self._entity_file.name} 结构不正确（应为 [代码, 名称, 说明] 列表），'
-                '原文件已备份为 .corrupt.*.bak，本次使用默认配置')
+                f'{note}，本次使用默认配置')
             logging.error(self.last_load_error)
             entities = None
 
@@ -395,10 +417,11 @@ class EntityConfigManager:
                      and isinstance(config.get('current_preset', ''), str))
             if valid:
                 return config
-            self._backup_corrupt_file(self._preset_file)
+            backup = self._backup_corrupt_file(self._preset_file)
+            note = self._backup_result_text(backup)
             self.last_load_error = (
                 f'{self._preset_file.name} 结构不正确（presets 应为字典），'
-                '原文件已备份为 .corrupt.*.bak，本次使用默认配置')
+                f'{note}，本次使用默认配置')
             logging.error(self.last_load_error)
 
         return default_config

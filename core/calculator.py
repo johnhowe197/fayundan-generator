@@ -38,6 +38,8 @@ class ShippingCalculator:
         self.tree_builder = tree_builder
         # 数量取整汇总报告（A1）：受影响行数、总偏差、最大绝对偏差；无差异时为 None
         self.rounding_report = None
+        # 聚合净重报告（C1）：同聚合键存在多种净重时的分组数；无差异为 None
+        self.net_weight_report = None
 
     def calculate(self) -> pd.DataFrame:
         """
@@ -83,6 +85,9 @@ class ShippingCalculator:
         Returns:
             聚合后的DataFrame
         """
+        # 每次聚合先清空报告，避免直接调用 aggregate 时残留上一次结果
+        self.net_weight_report = None
+
         if df.empty:
             return df
 
@@ -91,20 +96,60 @@ class ShippingCalculator:
         if '数量' in df.columns and df['数量'].isna().any():
             raise ValueError("发运单计算结果中存在空数量（NaN），请检查BOM数据中的数量字段。")
 
+        group_keys = ['聚合键', '发运主体', '发运方式', '备注']
+
+        # C1：聚合前记录总重含 NaN 的分组。groupby.sum 会把全 NaN 组吸收为 0，
+        # 聚合后无法区分“真实 0”与“无效 NaN”，这些分组不得用总重反算净重。
+        nan_total_keys = set()
+        if '总重' in df.columns:
+            nan_rows = df[df['总重'].isna()]
+            if not nan_rows.empty:
+                nan_total_keys = set(
+                    nan_rows[group_keys].itertuples(index=False, name=None))
+
+        # C1：统计同聚合键下净重不唯一的分组数（dropna 与 groupby 默认一致）
+        weight_nunique = df.groupby(
+            group_keys, dropna=True)['净重'].nunique(dropna=True)
+        varying_groups = int((weight_nunique > 1).sum())
+        if varying_groups:
+            self.net_weight_report = {
+                'varying_weight_groups': varying_groups,
+            }
+
         # 按聚合键分组求和（聚合键已包含物料号+发运主体+发运方式+备注）
-        aggregated = df.groupby(['聚合键', '发运主体', '发运方式', '备注']).agg({
+        aggregated = df.groupby(group_keys).agg({
             '数量': 'sum',
             '总重': 'sum',
             '物料号': 'first',
-            '净重': 'first',
+            '净重': 'first',   # 零数量/无效总重时的兜底；正常分组在下方覆盖
             '图号': 'first',
             '规格': 'first',
             '名称': 'first',
         }).reset_index()
 
+        # C1：净重改为加权平均 = 总重 / 聚合数量（数量≠0 且总重有效）。
+        # 总重仍为 'sum'（Σ 未取整数量 × 各自净重），不重算、不改口径。
+        # 同一物料在不同父节点下净重不同时，加权平均才是可核对的单件净重；
+        # 数量为 0 的分组保留 first，避免除零。
+        qty = pd.to_numeric(aggregated['数量'], errors='coerce')
+        total = pd.to_numeric(aggregated['总重'], errors='coerce')
+        nan_total_mask = pd.Series(False, index=aggregated.index)
+        if nan_total_keys:
+            for i, key in enumerate(
+                    aggregated[group_keys].itertuples(index=False, name=None)):
+                if key in nan_total_keys:
+                    nan_total_mask.iloc[i] = True
+        # 净重列可能被 pandas 推断为整数（全部源净重为整数），
+        # 先转浮点再写入加权平均，避免 pandas 3.x 的 LossySetitemError
+        aggregated['净重'] = aggregated['净重'].astype(float)
+        valid = (qty.notna() & total.notna() & (qty != 0)
+                 & ~nan_total_mask)
+        aggregated.loc[valid, '净重'] = total[valid] / qty[valid]
+
         # 总重直接采用 agg 的逐行求和结果（'总重': 'sum'）。
-        # 不用"求和数量 × first净重"覆盖：同物料在不同父节点下净重可能不同，
-        # 逐行求和（Σ 数量×净重）才是正确总重；净重恒相同时两者结果一致。
+        # 不用"聚合数量 × first 净重"重算总重：同物料在不同父节点下净重可能不同，
+        # 逐行求和（Σ 数量×净重）才是正确总重。
+        # 净重列本身已按 总重/聚合数量 计算加权平均（C1），仅影响显示的单件净重。
 
         # 添加显示用的发运主体名称（带代码前缀，如"08-电缆槽"）
         aggregated['发运主体名称'] = aggregated['发运主体'].apply(
@@ -124,8 +169,9 @@ class ShippingCalculator:
         Returns:
             发运单DataFrame
         """
-        # 入口先清空上一次取整报告，保证空结果早退时不残留旧提示
+        # 入口先清空上一次报告，保证空结果早退时不残留旧提示
         self.rounding_report = None
+        self.net_weight_report = None
 
         # 1. 计算
         df = self.calculate()

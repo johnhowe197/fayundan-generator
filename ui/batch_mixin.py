@@ -521,16 +521,20 @@ class BatchMixin:
         if reply == QMessageBox.Yes:
             self._save_state()
             if node.parent:
-                node.parent.children.remove(node)
+                # 身份比较，避免 dataclass 字段相等误删同字段兄弟节点
+                node.parent.children = [
+                    c for c in node.parent.children if c is not node]
             else:
                 # 删除顶级节点后清空 root 引用，避免被删节点残留并继续参与
                 # 显示与计算（原实现仅从 all_nodes 移除，树仍显示整个子树）
                 if self.tree_builder.root is node:
                     self.tree_builder.root = None
             to_remove = [node] + descendants
-            for n in to_remove:
-                if n in self.tree_builder.all_nodes:
-                    self.tree_builder.all_nodes.remove(n)
+            remove_ids = {id(n) for n in to_remove}
+            # 一次列表重建替代逐个 in/remove，O(N) 且只按身份删除
+            self.tree_builder.all_nodes = [
+                n for n in self.tree_builder.all_nodes
+                if id(n) not in remove_ids]
             self.refresh_tree()
             self.update_status_bar()
             QMessageBox.information(self, '成功', f'已删除 {total} 个物料')
@@ -730,15 +734,29 @@ class BatchMixin:
 
         if reply == QMessageBox.Yes:
             self._save_state()
-            for node in checked_nodes:
-                if node.parent:
-                    node.parent.children.remove(node)
-            for n in all_to_remove:
-                if n in self.tree_builder.all_nodes:
-                    self.tree_builder.all_nodes.remove(n)
-            # 若顶级节点被批量删除，清空 root 引用（与 delete_material 保持一致）
-            if self.tree_builder.root not in self.tree_builder.all_nodes:
+            remove_ids = {id(n) for n in all_to_remove}
+
+            # 每个受影响的父节点只重建一次 children；勾选节点的父节点
+            # 即使自身也被删除，过滤其 children 也无副作用
+            affected_parents = {
+                id(n.parent): n.parent
+                for n in checked_nodes
+                if n.parent is not None
+            }
+            for parent in affected_parents.values():
+                parent.children = [
+                    c for c in parent.children if id(c) not in remove_ids]
+
+            self.tree_builder.all_nodes = [
+                n for n in self.tree_builder.all_nodes
+                if id(n) not in remove_ids]
+
+            # 与旧逻辑等价：root 不在剩余集合中则清空（含 root 被删/原本缺失）
+            remaining_ids = {id(n) for n in self.tree_builder.all_nodes}
+            if (self.tree_builder.root is not None
+                    and id(self.tree_builder.root) not in remaining_ids):
                 self.tree_builder.root = None
+
             self.refresh_tree()
             self.update_status_bar()
             QMessageBox.information(self, '成功', f'已删除 {total} 个物料')

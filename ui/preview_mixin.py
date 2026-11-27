@@ -13,6 +13,7 @@ from core.calculator import ShippingCalculator
 from core.exporter import ShippingExporter
 from core.shipping_sort import (
     GROUP_TITLE_MATERIAL, PREVIEW_COLUMNS, build_grouped_frame)
+from utils.helpers import ensure_suffix
 
 
 class PreviewMixin:
@@ -89,15 +90,29 @@ class PreviewMixin:
                     f"数量取整：{report['affected_rows']} 条记录存在小数用量，"
                     "已按四舍五入取整；总重仍按未取整用量计算。"
                 )
+
+            # C1：同聚合键存在多种净重时提示加权平均口径
+            net_report = getattr(self.calculator, 'net_weight_report', None)
+            net_msg = ''
+            if net_report:
+                net_msg = (
+                    f"净重：{net_report['varying_weight_groups']} 个聚合分组存在多种净重，"
+                    "已按「总重 ÷ 数量」计算加权平均"
+                    "（数量为 0 的分组保留首行净重）。"
+                )
+
+            messages = [m for m in (rounding_msg, net_msg) if m]
+            summary = ' '.join(messages)
             self.statusBar().showMessage(
-                '计算完成！' + (f' {rounding_msg}' if rounding_msg else ''))
+                '计算完成！' + (f' {summary}' if summary else ''))
             if not silent:
+                detail = ('\n\n' + '\n'.join(messages)) if messages else ''
                 QMessageBox.information(self, '成功',
                     f'计算完成！\n\n'
                     f'共 {len(self.current_shipping_order)} 条发运记录\n'
                     f'可见节点: {visible_count} 个\n'
                     f'已隐藏节点: {hidden_count} 个（不参与计算）'
-                    + (f'\n\n{rounding_msg}' if rounding_msg else ''))
+                    + detail)
             return True
         except Exception as e:
             # 计算失败：清空结果与预览表格/统计，避免导出失败前的旧数据
@@ -265,6 +280,8 @@ class PreviewMixin:
         )
 
         if file_path:
+            # C5：Excel 内容必须写入 .xlsx 文件（无后缀/错误后缀自动补全替换）
+            file_path = ensure_suffix(file_path, '.xlsx')
             try:
                 project_name = self.edit_project_name.text() if hasattr(self, 'edit_project_name') else ''
                 project_drawing = self.edit_project_drawing.text() if hasattr(self, 'edit_project_drawing') else ''
@@ -297,7 +314,13 @@ class PreviewMixin:
 
                 if reply == QMessageBox.Yes:
                     import os
-                    os.startfile(file_path)
+                    try:
+                        os.startfile(file_path)
+                    except Exception as e:
+                        # C4：文件已成功写入，打开失败不得误报“导出失败”
+                        QMessageBox.warning(
+                            self, '提示',
+                            f'文件已导出，但自动打开失败：\n{file_path}\n\n{str(e)}')
             except Exception as e:
                 self.statusBar().showMessage('导出失败')
                 QMessageBox.critical(self, '错误', f'导出失败:\n{str(e)}')
@@ -320,6 +343,8 @@ class PreviewMixin:
         )
 
         if file_path:
+            # C5：CSV 内容必须写入 .csv 文件（无后缀/错误后缀自动补全替换）
+            file_path = ensure_suffix(file_path, '.csv')
             try:
                 exporter = ShippingExporter()
                 # 忙碌状态仅包写文件；QFileDialog 在 with 前（主线程模态）

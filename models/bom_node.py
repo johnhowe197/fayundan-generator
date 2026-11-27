@@ -12,7 +12,11 @@ from dataclasses import dataclass, field
 from typing import List, Optional
 
 
-@dataclass
+# eq=False：节点相等性按对象身份（identity）。
+# 默认 dataclass __eq__ 会逐字段比较（含 children/parent），批量删除时
+# 可能深度递归且 O(N²)；节点实例的唯一性由 uid 保证，业务代码不应依赖
+# 字段级相等。uid 字段与自动分配逻辑保持不变。
+@dataclass(eq=False)
 class BOMNode:
     """BOM节点"""
 

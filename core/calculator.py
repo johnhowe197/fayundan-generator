@@ -10,6 +10,7 @@ from typing import List, Dict
 
 from models.bom_node import BOMNode
 from core.entity_config import EntityConfigManager
+from core.shipping_sort import sort_shipping_frame, assign_sequence
 
 
 def _round_half_up_int(value) -> int:
@@ -66,9 +67,7 @@ class ShippingCalculator:
                 '发运主体': unit.shipping_entity,
                 '发运方式': unit.shipping_method,
                 '备注': unit.remark,
-                '聚合键': unit.aggregation_key,
-                '分组排序': unit.group_sort,
-                '组内排序': unit.method_sort
+                '聚合键': unit.aggregation_key
             })
 
         df = pd.DataFrame(results)
@@ -93,7 +92,7 @@ class ShippingCalculator:
             raise ValueError("发运单计算结果中存在空数量（NaN），请检查BOM数据中的数量字段。")
 
         # 按聚合键分组求和（聚合键已包含物料号+发运主体+发运方式+备注）
-        aggregated = df.groupby(['聚合键', '发运主体', '发运方式', '备注', '分组排序', '组内排序']).agg({
+        aggregated = df.groupby(['聚合键', '发运主体', '发运方式', '备注']).agg({
             '数量': 'sum',
             '总重': 'sum',
             '物料号': 'first',
@@ -112,8 +111,9 @@ class ShippingCalculator:
             lambda x: EntityConfigManager.get_entity_display_name(x) if x else ''
         )
 
-        # 按分组排序和组内排序
-        aggregated = aggregated.sort_values(['分组排序', '发运主体', '组内排序', '物料号'])
+        # 排序统一由共享模块完成（B3），与导出/预览同源
+        aggregated = sort_shipping_frame(
+            aggregated, entity_col='发运主体', method_col='发运方式')
 
         return aggregated
 
@@ -139,8 +139,8 @@ class ShippingCalculator:
         if aggregated.empty:
             return pd.DataFrame()
 
-        # 3. 添加序号
-        aggregated['序号'] = range(1, len(aggregated) + 1)
+        # 3. 添加序号（唯一来源，B4；标题行不占号）
+        aggregated = assign_sequence(aggregated)
 
         # 4. 格式化数字（NaN 守卫已在 aggregate() 聚合前完成，此处可安全取整）
         # A1：数量改用 Decimal ROUND_HALF_UP 取整并记录差异；

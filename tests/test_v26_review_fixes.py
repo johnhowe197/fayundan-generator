@@ -347,8 +347,10 @@ with tempfile.TemporaryDirectory() as tmp:
     csv_path = Path(tmp) / 'out.csv'
     ShippingExporter().export_to_csv(export_df, str(csv_path))
     csv_df = pd.read_csv(csv_path)
+    # B5 起 CSV 与 Excel 同构，带分组标题行：先过滤标题行再取数据行
+    csv_data = csv_df[csv_df['物料号'] != '发运主体'].reset_index(drop=True)
     check('CSV 总重与 Excel 同值',
-          abs(float(csv_df['总重(kg)'].iloc[0]) - 4.5) < 1e-9)
+          abs(float(csv_data['总重(kg)'].iloc[0]) - 4.5) < 1e-9)
 
 
 # ==================== A5 NaN 清洗 ====================
@@ -539,10 +541,12 @@ with tempfile.TemporaryDirectory() as tmp:
     csv_path = Path(tmp) / 'inj.csv'
     ShippingExporter().export_to_csv(inject_df, str(csv_path))
     out = pd.read_csv(csv_path, dtype=str, keep_default_na=False)
-    check('CSV 中转义 = 前缀', out['名称'].iloc[0].startswith("'="),
-          repr(out['名称'].iloc[0]))
-    check('CSV 中转义 + 前缀', out['备注'].iloc[0].startswith("'+"),
-          repr(out['备注'].iloc[0]))
+    # B5 起 CSV 与 Excel 同构，带分组标题行：先过滤标题行再取数据行
+    out_data = out[out['物料号'] != '发运主体'].reset_index(drop=True)
+    check('CSV 中转义 = 前缀', out_data['名称'].iloc[0].startswith("'="),
+          repr(out_data['名称'].iloc[0]))
+    check('CSV 中转义 + 前缀', out_data['备注'].iloc[0].startswith("'+"),
+          repr(out_data['备注'].iloc[0]))
 
 
 # ==================== B1 undo/redo 置 dirty ====================

@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import Optional, List
 from openpyxl.styles import Font, Alignment, Border, Side, PatternFill
 from openpyxl.utils import get_column_letter
-from core.entity_config import EntityConfigManager
+from core.shipping_sort import (
+    build_grouped_frame, sort_shipping_frame, assign_sequence)
 
 
 class ShippingExporter:
@@ -251,130 +252,20 @@ class ShippingExporter:
             df: 原始发运单数据
 
         Returns:
-            带分组标题的DataFrame
+            带分组标题的DataFrame（10 列，排序/序号与预览同源）
         """
         if df.empty:
             return df
 
-        # 按发运主体排序
-        df_sorted = df.copy()
-
-        # 添加分组排序列：01-97按代码排序在前，98、99、00固定在最后
-        def get_group_sort(entity):
-            if not entity:
-                return (2, 99)
-            code = entity.split('-')[0] if '-' in entity else entity
-            # 处理 '97.0' 格式
-            if code.endswith('.0'):
-                try:
-                    code = str(int(float(code)))
-                except ValueError:
-                    pass
-            try:
-                code_num = int(code)
-            except ValueError:
-                return (2, 99)
-            if code_num == 98:
-                return (1, 98)
-            elif code_num == 99:
-                return (1, 99)
-            elif code_num == 0:
-                return (1, 100)
-            else:
-                return (0, code_num)
-
-        # 用实体代码作为辅助排序键，确保同一实体的物料排在一起
-        def get_entity_code(entity):
-            if not entity:
-                return ''
-            code = entity.split('-')[0] if '-' in entity else entity
-            if code.endswith('.0'):
-                try: code = str(int(float(code)))
-                except: pass
-            return code
-
-        # 组内排序：按发运方式（B→A→C→D），再按备注，最后按物料号
-        def get_method_sort(method):
-            if not method:
-                return 5
-            method_map = {'B': 1, 'A': 2, 'C': 3, 'D': 4}
-            # 取第一个字母（兼容 "B-打捆" 格式）
-            code = method[0] if method else ''
-            return method_map.get(code, 5)
-
-        # 有备注排在无备注前面：有备注→0，无备注→1
-        def get_remark_sort(remark):
-            return 0 if remark and str(remark).strip() else 1
-
-        df_sorted['_sort_key'] = df_sorted['发运主体'].apply(get_group_sort)
-        df_sorted['_entity_code'] = df_sorted['发运主体'].apply(get_entity_code)
-        df_sorted['_method_sort'] = df_sorted['发运类型'].apply(get_method_sort)
-        df_sorted['_remark_sort'] = df_sorted['备注'].apply(get_remark_sort)
-        df_sorted = df_sorted.sort_values(['_sort_key', '_entity_code', '_method_sort', '_remark_sort', '备注', '物料号'])
-
-        # 构建带分组标题的结果
-        result_rows = []
-        current_entity = None
-        seq_num = 1  # 序号计数器
-
-        for _, row in df_sorted.iterrows():
-            entity = row.get('发运主体', '')
-
-            # 如果发运主体变化，添加分组标题行
-            if entity != current_entity:
-                current_entity = entity
-                # 获取发运主体代码和名称
-                entity_code = entity.split('-')[0] if '-' in entity else entity
-                # 标准化代码（处理 '97.0' 格式）
-                if entity_code.endswith('.0'):
-                    try:
-                        entity_code = str(int(float(entity_code)))
-                    except ValueError:
-                        pass
-                # 使用动态映射获取显示名称
-                entity_display = EntityConfigManager.get_entity_display_name(entity_code)
-
-                # 添加分组标题行（C列显示发运主体，D列开始合并）
-                title_row = {
-                    '序号': seq_num,
-                    '物料号': '发运主体',
-                    '图号': entity_display,  # C列显示发运主体
-                    '规格': '',  # D列开始合并
-                    '名称': '',
-                    '数量': '',
-                    '净重': '',
-                    '总重(kg)': '',
-                    '发运类型': '',
-                    '备注': ''
-                }
-                result_rows.append(title_row)
-                seq_num += 1
-
-            # 添加数据行
-            # 处理发运类型，只取字母部分
-            shipping_method = row.get('发运类型', '')
-            if shipping_method and '-' in shipping_method:
-                shipping_method = shipping_method.split('-')[0]
-            elif shipping_method and len(shipping_method) > 1:
-                shipping_method = shipping_method[0]
-
-            data_row = {
-                '序号': seq_num,
-                '物料号': row.get('物料号', ''),
-                '图号': row.get('图号', ''),
-                '规格': row.get('规格', ''),
-                '名称': row.get('名称', ''),
-                '数量': row.get('数量', 0),
-                '净重': row.get('净重', 0),
-                # 保留计算器聚合后的总重数值，不再置空交给 Excel 公式（A4）
-                '总重(kg)': row.get('总重(kg)', row.get('总重', '')),
-                '发运类型': shipping_method,
-                '备注': row.get('备注', '')
-            }
-            result_rows.append(data_row)
-            seq_num += 1
-
-        return pd.DataFrame(result_rows)
+        data = df.copy()
+        if '序号' not in data.columns or data['序号'].isna().any():
+            # 兼容直接调用导出器的旧路径（缺序号）：先按共享规则排序再编号；
+            # 应用主路径（calculator 输出）不会走到这里
+            method_col = '发运类型' if '发运类型' in data.columns else '发运方式'
+            data = sort_shipping_frame(
+                data, entity_col='发运主体', method_col=method_col)
+            data = assign_sequence(data)
+        return build_grouped_frame(data, include_entity=False)
 
     def export_with_grouping(self, df: pd.DataFrame, file_path: str) -> str:
         """
@@ -440,8 +331,11 @@ class ShippingExporter:
         file_path = Path(file_path)
         file_path.parent.mkdir(parents=True, exist_ok=True)
 
+        # 与 Excel 数据体同构（B5）：10 列 + 分组标题行，CSV 无顶部信息区
+        export_df = self._prepare_grouped_data(df)
         # CSV 公式注入防护（A10）：对以 = + - @ 开头的文本加前导单引号
-        self._sanitize_csv_text(df).to_csv(file_path, index=False, encoding=encoding)
+        self._sanitize_csv_text(export_df).to_csv(
+            file_path, index=False, encoding=encoding)
         return str(file_path)
 
     def _sanitize_csv_text(self, df: pd.DataFrame) -> pd.DataFrame:

@@ -11,6 +11,8 @@ from PyQt5.QtCore import Qt
 
 from core.calculator import ShippingCalculator
 from core.exporter import ShippingExporter
+from core.shipping_sort import (
+    GROUP_TITLE_MATERIAL, PREVIEW_COLUMNS, build_grouped_frame)
 
 
 class PreviewMixin:
@@ -186,82 +188,43 @@ class PreviewMixin:
             QMessageBox.warning(self, '检验提醒', result_msg)
 
     def refresh_table(self):
-        """刷新预览表格（按发运主体分组显示）"""
+        """刷新预览表格（按发运主体分组显示，排序/序号与导出同源）"""
         if self.current_shipping_order is None or self.current_shipping_order.empty:
             self.table_widget.setRowCount(0)
             self.lbl_stats.setText("共 0 条记录")
             return
 
-        import pandas as pd
-        df = self.current_shipping_order.copy()
-
-        def get_sort_key(entity):
-            if not entity:
-                return (2, 99)
-            code = entity.split('-')[0] if '-' in entity else entity
-            try:
-                n = int(code)
-            except ValueError:
-                return (2, 99)
-            if n == 98: return (1, 98)
-            elif n == 99: return (1, 99)
-            elif n == 0: return (1, 100)
-            else: return (0, n)
-
-        df['_sort'] = df['发运主体'].apply(get_sort_key)
-        df = df.sort_values(['_sort', '物料号']).reset_index(drop=True)
-
-        display_rows = []
-        current_entity = None
-        for _, row in df.iterrows():
-            entity = row.get('发运主体', '')
-            if entity != current_entity:
-                current_entity = entity
-                display_rows.append({'_is_header': True, '发运主体': entity})
-            display_rows.append({
-                '_is_header': False,
-                '序号': row.get('序号', ''),
-                '物料号': row.get('物料号', ''),
-                '图号': row.get('图号', ''),
-                '规格': row.get('规格', ''),
-                '名称': row.get('名称', ''),
-                '数量': row.get('数量', ''),
-                '净重': row.get('净重', ''),
-                '总重(kg)': row.get('总重(kg)', ''),
-                '发运类型': row.get('发运类型', ''),
-                '发运主体': row.get('发运主体', ''),
-                '备注': row.get('备注', ''),
-            })
+        # 帧由共享模块构建：不重排、不重编号，标题行序号留空（B3/B4）
+        frame = build_grouped_frame(
+            self.current_shipping_order, include_entity=True)
+        display_rows = frame.to_dict('records')
 
         self.table_widget.setRowCount(len(display_rows))
         header_font = QFont()
         header_font.setBold(True)
         header_bg = QColor(230, 240, 255)
 
-        for i, item in enumerate(display_rows):
-            if item['_is_header']:
-                self.table_widget.setItem(i, 0, QTableWidgetItem(''))
-                self.table_widget.setItem(i, 1, QTableWidgetItem('发运主体'))
-                self.table_widget.setItem(i, 2, QTableWidgetItem(item['发运主体']))
-                for col in range(11):
+        for i, row in enumerate(display_rows):
+            if row.get('物料号') == GROUP_TITLE_MATERIAL:
+                # 标题行：序号留空，分组显示名在“图号”与“发运主体”列
+                for col in range(len(PREVIEW_COLUMNS)):
+                    self.table_widget.setItem(i, col, QTableWidgetItem(''))
+                self.table_widget.item(i, 1).setText('发运主体')
+                self.table_widget.item(i, 2).setText(str(row.get('图号', '')))
+                self.table_widget.item(i, 9).setText(str(row.get('发运主体', '')))
+                for col in range(len(PREVIEW_COLUMNS)):
                     cell = self.table_widget.item(i, col)
-                    if cell:
-                        cell.setFont(header_font)
-                        cell.setBackground(header_bg)
+                    cell.setFont(header_font)
+                    cell.setBackground(header_bg)
             else:
-                self.table_widget.setItem(i, 0, QTableWidgetItem(str(item.get('序号', ''))))
-                self.table_widget.setItem(i, 1, QTableWidgetItem(str(item.get('物料号', ''))))
-                self.table_widget.setItem(i, 2, QTableWidgetItem(str(item.get('图号', ''))))
-                self.table_widget.setItem(i, 3, QTableWidgetItem(str(item.get('规格', ''))))
-                self.table_widget.setItem(i, 4, QTableWidgetItem(str(item.get('名称', ''))))
-                self.table_widget.setItem(i, 5, QTableWidgetItem(str(item.get('数量', ''))))
-                self.table_widget.setItem(i, 6, QTableWidgetItem(str(item.get('净重', ''))))
-                self.table_widget.setItem(i, 7, QTableWidgetItem(str(item.get('总重(kg)', ''))))
-                self.table_widget.setItem(i, 8, QTableWidgetItem(str(item.get('发运类型', ''))))
-                self.table_widget.setItem(i, 9, QTableWidgetItem(item['发运主体']))
-                self.table_widget.setItem(i, 10, QTableWidgetItem(str(item.get('备注', ''))))
+                for col, col_name in enumerate(PREVIEW_COLUMNS):
+                    value = row.get(col_name, '')
+                    text = '' if value is None or value == '' else str(value)
+                    self.table_widget.setItem(i, col, QTableWidgetItem(text))
 
-        data_count = sum(1 for r in display_rows if not r['_is_header'])
+        data_count = sum(
+            1 for row in display_rows
+            if row.get('物料号') != GROUP_TITLE_MATERIAL)
         self.lbl_stats.setText(f"共 {data_count} 条记录")
         self._update_total_weight()
 

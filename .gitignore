@@ -73,8 +73,12 @@ htmlcov/
 _data/
 output/
 progress/
-# 本地整理文件夹（归档、打包配置、开发编排文档）
-_local/
+# 本地整理文件夹（归档、开发编排文档）；打包配置需入库以支持构建与门禁
+_local/*
+!_local/packaging/
+_local/packaging/*
+!_local/packaging/*.spec
+!_local/packaging/*.iss
 # 开发编排器过程文档（方案/执行摘要/QA 报告）
 _workspace/
 

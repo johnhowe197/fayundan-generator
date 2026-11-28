@@ -1,5 +1,34 @@
 # 更新日志
 
+## v2.8.0 (2026-11-28)
+
+打包改造：可写数据目录回退、onedir 发布形态、Inno Setup 安装包。不改变业务逻辑。
+
+### 可写数据目录
+- 打包后优先使用 EXE 所在目录；不可写时回退 `%APPDATA%\ShippingOrderGenerator`；
+  仍不可写时退到临时目录并记录错误，保证程序能启动。
+- 采用真实写探测（建目录 + 写删探针文件），结果在进程内缓存；启动日志记录实际数据目录。
+- 日志路径统一走 `get_log_file()`，与配置、进度文件同根。
+- `seed_file_from_bundle` 补父目录创建与同文件守卫，兼容 PyInstaller 5 onedir 布局。
+- 不自动迁移旧数据；手动迁移步骤见 `docs/打包发布说明.md`。
+
+### 打包与安装包
+- 新增 onedir 打包配置 `_local/packaging/发运单生成器v2.8.0-onedir.spec`
+  （关闭 UPX，产物为 `dist/ShippingOrderGenerator2.8.0/`）。
+- 新增 Inno Setup 脚本 `_local/packaging/installer.iss`（Inno Setup 6.3+，
+  安装到 Program Files，开始菜单与桌面快捷方式，支持覆盖升级与卸载）。
+- 保留既有 onefile 打包配置，作为便携备选。
+
+### 版本
+- 新增根目录 `version.py` 作为唯一版本来源（`APP_VERSION = '2.8.0'`），
+  `main.py` 与 onedir spec 引用它。
+
+### 测试
+- 新增 `tests/test_v28_packaging.py`：目录三态、config/progress/日志同根、
+  onedir 播种、spec/iss 静态断言、版本一致性。
+- `pre_commit_verify.py` 增加 3 项打包配置检查；连同新增 `version.py` 与测试脚本的
+  语法项，实际由 87 项增至 92 项。
+
 ## v2.7.1 (2026-11-28)
 
 P2 治理批次，不改变已定稿业务规则。

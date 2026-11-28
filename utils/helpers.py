@@ -8,8 +8,9 @@ import os
 import sys
 import math
 import shutil
+import tempfile
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 
 def is_frozen() -> bool:
@@ -37,20 +38,89 @@ def get_bundle_dir() -> Path:
     return Path(__file__).parent.parent
 
 
+# APPDATA 下的应用目录名（ASCII，避免第三方工具处理中文路径时出错；界面仍显示中文名）
+APP_DIR_NAME = 'ShippingOrderGenerator'
+# 写探测使用的探针文件名
+_PROBE_FILE_NAME = '.shipping_write_probe'
+# 可写目录在进程内的缓存，避免每次调用都写盘探测
+_resolved_app_dir: Optional[Path] = None
+
+
+def _probe_writable_dir(path: Path) -> bool:
+    """真实写入探测：建目录 + 写/删探针文件
+
+    目录路径被同名文件占用时 mkdir 抛 FileExistsError（OSError 子类），
+    返回 False，可被测试稳定复现“不可写”。
+    """
+    probe = path / _PROBE_FILE_NAME
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        with open(probe, 'w', encoding='utf-8') as f:
+            f.write('ok')
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            probe.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _appdata_app_dir() -> Path:
+    """获取 APPDATA 下的应用数据目录（环境变量缺失时回退默认位置）"""
+    base = os.environ.get('APPDATA')
+    root = Path(base) if base else Path.home() / 'AppData' / 'Roaming'
+    return root / APP_DIR_NAME
+
+
+def _resolve_writable_app_dir(
+        exe_dir: Path,
+        appdata_dir: Path,
+        probe: Callable[[Path], bool] = _probe_writable_dir) -> Path:
+    """纯函数：按优先级选择可写目录，不做缓存，便于测试注入"""
+    if probe(exe_dir):
+        return exe_dir
+    if probe(appdata_dir):
+        return appdata_dir
+    # 最后兜底：临时目录。仅保证能启动，日志/配置重启后可能丢失
+    temp_dir = Path(tempfile.gettempdir()) / APP_DIR_NAME
+    probe(temp_dir)
+    return temp_dir
+
+
 def get_writable_app_dir() -> Path:
     """
     获取可写的应用数据目录
 
-    打包环境下为 EXE 所在目录（用户可写，配置/日志随应用携带）；
-    开发环境下为项目根目录。所有需要持久化的用户数据都应写入此目录，
-    切勿写入 get_bundle_dir()（打包后为临时目录，退出即焚）。
+    开发环境下为项目根目录；打包环境下优先 EXE 所在目录（便携形态），
+    不可写时回退到 %APPDATA%\\ShippingOrderGenerator，仍不可写则退到
+    临时目录（仅保证能启动）。所有需要持久化的用户数据都应写入此目录，
+    切勿写入 get_bundle_dir()（打包后为只读资源目录）。
 
     Returns:
         可写应用数据根目录
     """
+    global _resolved_app_dir
+    if _resolved_app_dir is not None:
+        return _resolved_app_dir
     if is_frozen():
-        return Path(sys.executable).parent
-    return Path(__file__).parent.parent
+        _resolved_app_dir = _resolve_writable_app_dir(
+            Path(sys.executable).parent, _appdata_app_dir())
+    else:
+        _resolved_app_dir = Path(__file__).parent.parent
+    return _resolved_app_dir
+
+
+def reset_writable_app_dir_cache() -> None:
+    """测试专用：清除进程内缓存（生产代码不应调用）"""
+    global _resolved_app_dir
+    _resolved_app_dir = None
+
+
+def get_log_file() -> Path:
+    """日志路径唯一来源，保证与 config/progress 同根"""
+    return get_writable_app_dir() / 'error.log'
 
 
 def seed_file_from_bundle(bundle_file: Path, writable_file: Path) -> None:
@@ -63,12 +133,17 @@ def seed_file_from_bundle(bundle_file: Path, writable_file: Path) -> None:
         bundle_file: 只读资源目录中的出厂文件路径
         writable_file: 可写目录中的目标文件路径
     """
-    if not writable_file.exists() and bundle_file.exists():
-        try:
-            shutil.copyfile(bundle_file, writable_file)
-        except OSError:
-            # 播种失败不致命：后续读取会回退到内置默认值
-            pass
+    try:
+        if writable_file.exists() or not bundle_file.exists():
+            return
+        # PyInstaller 5 onedir 下 _MEIPASS == EXE 目录，源/目标可能是同一文件
+        if bundle_file.resolve() == writable_file.resolve():
+            return
+        writable_file.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(bundle_file, writable_file)
+    except OSError:
+        # 播种失败不致命：后续读取会回退到内置默认值
+        pass
 
 
 def get_app_dir() -> Path:

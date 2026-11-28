@@ -2,7 +2,7 @@
 发运单生成器 - 主程序入口
 
 项目名称：发运单生成器（桌面版）
-版本：2.6.0
+版本：见 version.py（唯一版本来源）
 创建日期：2026-06-06
 描述：离线桌面应用，实现多级BOM数据导入、树结构可视化、发运配置维护、自动计算和发运单导出
 """
@@ -37,12 +37,12 @@ except Exception as e:
 app_dir = Path(__file__).parent
 sys.path.insert(0, str(app_dir))
 
-# 确定可写的应用数据目录（打包后为 EXE 所在目录，开发环境为脚本所在目录），
-# 用于存放日志等需持久化且可写的数据，避免打包后落入临时目录而丢失
-if getattr(sys, 'frozen', False):
-    app_data_dir = Path(sys.executable).parent
-else:
-    app_data_dir = app_dir
+# 可写数据目录统一由 helpers 决定：开发环境为脚本所在目录；打包后优先
+# EXE 所在目录，不可写时回退 %APPDATA%\ShippingOrderGenerator（见 docs/打包发布说明.md）
+from utils.helpers import get_log_file, get_writable_app_dir
+from version import APP_VERSION
+
+app_data_dir = get_writable_app_dir()
 
 
 def _setup_logging(log_file, debug=None):
@@ -80,11 +80,15 @@ def _setup_logging(log_file, debug=None):
 
 
 # 设置日志
-log_file = app_data_dir / "error.log"
+log_file = get_log_file()
 _setup_logging(log_file)
 
 if _stdout_wrap_error is not None:
     logging.debug(f'控制台输出编码包装失败（不影响主流程）: {_stdout_wrap_error}')
+
+logging.info(f'数据目录: {app_data_dir}')
+if getattr(sys, 'frozen', False) and app_data_dir != Path(sys.executable).parent:
+    logging.warning(f'EXE 所在目录不可写，用户数据改存: {app_data_dir}')
 
 
 def main():
@@ -111,7 +115,7 @@ def main():
 
         # 设置应用程序信息
         app.setApplicationName("发运单生成器")
-        app.setApplicationVersion("2.6.0")
+        app.setApplicationVersion(APP_VERSION)
         app.setOrganizationName("WJH")
 
         # 设置异常钩子

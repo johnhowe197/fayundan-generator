@@ -39,6 +39,7 @@
 ```
 发运单生成器/
 ├── main.py                    # 主程序入口
+├── version.py                 # 版本唯一来源
 ├── requirements.txt           # 依赖包列表
 ├── README.md                  # 项目说明
 ├── CHANGELOG.md               # 更新日志
@@ -120,13 +121,21 @@ python main.py
 # 安装PyInstaller
 pip install pyinstaller
 
-# 打包（推荐）：使用本地打包配置，精简依赖、导出名 ShippingOrderGenerator
-# 配置位于 _local/packaging/（本地整理文件夹，不入库）
-pyinstaller _local/packaging/发运单生成器v2.3.spec
+# 推荐：onedir 打包（产物 dist/ShippingOrderGenerator2.8.0/，含 EXE 与 _internal/）
+pyinstaller "_local/packaging/发运单生成器v2.8.0-onedir.spec"
 
-# 或简单命令行打包：
-# pyinstaller --name="发运单生成器" --windowed --onefile main.py
+# 便携备选：onefile 打包（保留的历史配置）
+pyinstaller "_local/packaging/发运单生成器v2.6.0.spec"
 ```
+
+安装包（需 Inno Setup 6.3+，先完成 onedir 打包）：
+
+```powershell
+iscc /DAppVersion=2.8.0 "_local\packaging\installer.iss"
+```
+
+产物为 `dist/installer/发运单生成器-2.8.0-setup.exe`。数据目录规则、升级与
+卸载说明见 [docs/打包发布说明.md](docs/打包发布说明.md)。
 
 ---
 
@@ -244,12 +253,11 @@ A: 请确保使用UTF-8编码保存文件。系统默认使用UTF-8-BOM编码，
 
 ## 当前版本
 
-**v2.6.0** (2026-11-05)
+**v2.8.0** (2026-11-28)
 
-- 修复代码审查确认的 19 项缺陷：发运数量静默错误、未保存修改丢失、界面状态不一致
-- 导出总重改为聚合数值；非法数量/净重阻断导入并提示行号；损坏配置备份告警
-- 关闭提示按钮改为"保存并退出 / 不保存并退出 / 返回编辑"，Esc 等同返回编辑
-- 新增循环引用防护、多根文件提示与统一测试入口 `run_tests.py`
+- 打包改造：EXE 目录不可写时自动回退 `%APPDATA%\ShippingOrderGenerator`
+- 新增 onedir 打包配置与 Inno Setup 安装包脚本
+- 新增 `version.py` 作为唯一版本来源
 - 详细更新日志请查看 [CHANGELOG.md](CHANGELOG.md)
 
 ---

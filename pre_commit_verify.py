@@ -240,6 +240,33 @@ class PreCommitVerifier:
         except Exception as e:
             self.results['features']['failed'].append(f"隐藏功能: {e}")
 
+        # 验证打包配置（v2.8.0 onedir + Inno Setup）
+        packaging_dir = project_root / '_local' / 'packaging'
+        for spec_name in ('发运单生成器v2.8.0-onedir.spec',
+                          '发运单生成器v2.6.0.spec'):
+            spec_path = packaging_dir / spec_name
+            try:
+                compile(spec_path.read_text(encoding='utf-8'),
+                        str(spec_path), 'exec')
+                self.results['features']['passed'].append(f"{spec_name} 语法正确")
+            except Exception as e:
+                self.results['features']['failed'].append(f"{spec_name}: {e}")
+
+        try:
+            iss_path = packaging_dir / 'installer.iss'
+            iss_src = iss_path.read_text(encoding='utf-8')
+            required = ['AppId={{', 'DefaultDirName={autopf}',
+                        'PrivilegesRequired=admin', '{uninstallexe}', '[Run]']
+            missing = [token for token in required if token not in iss_src]
+            if missing:
+                self.results['features']['failed'].append(
+                    f"installer.iss 缺少指令: {missing}")
+            else:
+                self.results['features']['passed'].append(
+                    "installer.iss 关键指令齐全")
+        except Exception as e:
+            self.results['features']['failed'].append(f"installer.iss: {e}")
+
     def verify_regressions(self):
         """验证没有回归问题"""
         print("\n[5/6] 验证回归问题...")

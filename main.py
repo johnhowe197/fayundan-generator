@@ -118,6 +118,16 @@ def main():
         app.setApplicationVersion(APP_VERSION)
         app.setOrganizationName("WJH")
 
+        # 设置窗口/任务栏图标（打包后在 _internal/assets/app.ico；开发环境在项目 assets/）
+        try:
+            from PyQt5.QtGui import QIcon
+            from utils.helpers import get_bundle_dir
+            _icon_path = get_bundle_dir() / 'assets' / 'app.ico'
+            if _icon_path.exists():
+                app.setWindowIcon(QIcon(str(_icon_path)))
+        except Exception:
+            logging.debug('窗口图标设置失败', exc_info=True)
+
         # 设置异常钩子
         def exception_hook(exc_type, exc_value, exc_traceback):
             """全局异常处理"""

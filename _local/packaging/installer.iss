@@ -34,6 +34,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 Uninstallable=yes
 UninstallDisplayIcon={app}\{#AppExeName}
+SetupIconFile=..\..\assets\app.ico
 CloseApplications=yes
 UsePreviousAppDir=yes
 

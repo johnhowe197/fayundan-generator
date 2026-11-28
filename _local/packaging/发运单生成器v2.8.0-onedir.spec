@@ -24,7 +24,8 @@ a = Analysis(
     [os.path.join(ROOT, 'main.py')],
     pathex=[],
     binaries=[],
-    datas=[(os.path.join(ROOT, 'config'), 'config')],
+    datas=[(os.path.join(ROOT, 'config'), 'config'),
+           (os.path.join(ROOT, 'assets'), 'assets')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
@@ -41,6 +42,7 @@ exe = EXE(
     [],
     exclude_binaries=True,          # 关键：二进制交给 COLLECT
     name=f'ShippingOrderGenerator{VERSION}',
+    icon=os.path.join(ROOT, 'assets', 'app.ico'),
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

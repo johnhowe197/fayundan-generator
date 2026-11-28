@@ -86,3 +86,7 @@ _workspace/
 .agents/
 .claude/
 CLAUDE.md
+
+# 本地工作目录（开发编排器归档/临时工具）
+_workspace_prev/
+.workbuddy/

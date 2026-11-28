@@ -47,5 +47,6 @@ Name: "{group}\卸载 {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"
 
 [Run]
+; runasoriginaluser：提权安装后“立即运行”以原用户身份启动，数据与普通启动一致走 APPDATA
 Filename: "{app}\{#AppExeName}"; Description: "运行 {#AppName}"; \
-  Flags: nowait postinstall skipifsilent
+  Flags: nowait postinstall skipifsilent runasoriginaluser

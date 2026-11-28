@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory() as td:
     got = helpers._resolve_writable_app_dir(exe_dir, appdata)
     check('A2 可写时优先 EXE 目录', got == exe_dir, str(got))
     check('A2 探测不残留探针文件',
-          not (exe_dir / helpers._PROBE_FILE_NAME).exists())
+          not list(exe_dir.glob(helpers._PROBE_FILE_PREFIX + '*')))
 
 # A3 EXE 目录不可写 -> 回退 APPDATA（用同名文件占位，稳定复现）
 with tempfile.TemporaryDirectory() as td:

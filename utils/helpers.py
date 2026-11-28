@@ -7,6 +7,7 @@
 import os
 import sys
 import math
+import logging
 import shutil
 import tempfile
 from pathlib import Path
@@ -40,31 +41,33 @@ def get_bundle_dir() -> Path:
 
 # APPDATA 下的应用目录名（ASCII，避免第三方工具处理中文路径时出错；界面仍显示中文名）
 APP_DIR_NAME = 'ShippingOrderGenerator'
-# 写探测使用的探针文件名
-_PROBE_FILE_NAME = '.shipping_write_probe'
+# 写探测使用的文件名前缀（实际文件名由 mkstemp 唯一生成，避免覆盖用户同名文件）
+_PROBE_FILE_PREFIX = '.shipping_write_probe_'
 # 可写目录在进程内的缓存，避免每次调用都写盘探测
 _resolved_app_dir: Optional[Path] = None
 
 
 def _probe_writable_dir(path: Path) -> bool:
-    """真实写入探测：建目录 + 写/删探针文件
+    """真实写入探测：建目录 + 用 mkstemp 写/删探针文件
 
     目录路径被同名文件占用时 mkdir 抛 FileExistsError（OSError 子类），
     返回 False，可被测试稳定复现“不可写”。
+    探针文件名由 mkstemp 唯一生成，不会覆盖或删除用户同名文件。
     """
-    probe = path / _PROBE_FILE_NAME
+    probe_path = None
     try:
         path.mkdir(parents=True, exist_ok=True)
-        with open(probe, 'w', encoding='utf-8') as f:
-            f.write('ok')
+        fd, probe_path = tempfile.mkstemp(dir=str(path), prefix=_PROBE_FILE_PREFIX)
+        os.close(fd)
         return True
     except OSError:
         return False
     finally:
-        try:
-            probe.unlink(missing_ok=True)
-        except OSError:
-            pass
+        if probe_path:
+            try:
+                os.unlink(probe_path)
+            except OSError:
+                pass
 
 
 def _appdata_app_dir() -> Path:
@@ -72,6 +75,11 @@ def _appdata_app_dir() -> Path:
     base = os.environ.get('APPDATA')
     root = Path(base) if base else Path.home() / 'AppData' / 'Roaming'
     return root / APP_DIR_NAME
+
+
+def _temp_app_dir() -> Path:
+    """临时目录兜底位置（仅保证能启动，数据可能重启后丢失）"""
+    return Path(tempfile.gettempdir()) / APP_DIR_NAME
 
 
 def _resolve_writable_app_dir(
@@ -84,7 +92,7 @@ def _resolve_writable_app_dir(
     if probe(appdata_dir):
         return appdata_dir
     # 最后兜底：临时目录。仅保证能启动，日志/配置重启后可能丢失
-    temp_dir = Path(tempfile.gettempdir()) / APP_DIR_NAME
+    temp_dir = _temp_app_dir()
     probe(temp_dir)
     return temp_dir
 
@@ -105,8 +113,15 @@ def get_writable_app_dir() -> Path:
     if _resolved_app_dir is not None:
         return _resolved_app_dir
     if is_frozen():
-        _resolved_app_dir = _resolve_writable_app_dir(
-            Path(sys.executable).parent, _appdata_app_dir())
+        exe_dir = Path(sys.executable).parent
+        appdata_dir = _appdata_app_dir()
+        _resolved_app_dir = _resolve_writable_app_dir(exe_dir, appdata_dir)
+        if _resolved_app_dir == _temp_app_dir():
+            logging.error(
+                'EXE 目录与 APPDATA 均不可写，已回退临时目录（数据可能丢失）：%s',
+                _resolved_app_dir)
+        elif _resolved_app_dir == appdata_dir:
+            logging.warning('EXE 目录不可写，已回退 APPDATA：%s', _resolved_app_dir)
     else:
         _resolved_app_dir = Path(__file__).parent.parent
     return _resolved_app_dir

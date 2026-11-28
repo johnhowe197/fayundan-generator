@@ -8,8 +8,10 @@ from PyQt5.QtWidgets import (QMenu, QDialog, QVBoxLayout, QListWidget,
                              QListWidgetItem, QLabel, QDialogButtonBox, QMessageBox)
 from PyQt5.QtCore import Qt
 
-from core.shipping_validation import (ALLOWED_METHODS, parse_entity_code,
-                                      parse_method_code, validate_config_values)
+from core.shipping_validation import (ALLOWED_EXPAND, ALLOWED_METHODS,
+                                      parse_entity_code, parse_method_code,
+                                      validate_config_values,
+                                      validate_expand_status)
 from core.shipping_sort import normalize_entity_code, normalize_method_code
 
 
@@ -83,6 +85,16 @@ class ConfigMixin:
             True: 变更生效；False: 用户取消/自动回退，调用方应回滚撤销点
         """
         value = item.text(6)
+        # 展开状态只接受“是/否”；非法输入恢复原值且不产生撤销点
+        old_expand = node.expand_status
+        err = validate_expand_status(value)
+        if err:
+            QMessageBox.warning(self, '提示', err)
+            item.setText(6, old_expand if old_expand in ALLOWED_EXPAND else '')
+            return False
+        value = value.strip()
+        if value != item.text(6):
+            item.setText(6, value)
         # 叶子节点不能设为"是"
         if value == '是' and not node.children:
             item.setText(6, '否')
@@ -486,6 +498,12 @@ class ConfigMixin:
             node: BOM 节点
             expand: 展开状态 ('是' 或 '否')
         """
+        # 展开状态只接受“是/否”；非法输入不产生撤销点、不修改节点
+        err = validate_expand_status(expand)
+        if err:
+            QMessageBox.warning(self, '提示', err)
+            return
+        expand = expand.strip()
         if expand == '是' and not node.children:
             return
         if expand == '是' and (node.shipping_entity or node.shipping_method or node.remark):

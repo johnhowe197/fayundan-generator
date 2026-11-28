@@ -12,7 +12,8 @@ from models.bom_node import BOMNode, ExpandStatus
 from utils.helpers import format_quantity
 
 
-# C7：整行背景共享画刷（按行保存，绘制时通过 BackgroundRole 返回）
+# C7：整行背景共享画刷（按行保存，绘制时通过 BackgroundRole 返回）。
+# 这些画刷对象被所有树项共享，只读：调用方不得原地修改返回的画刷（P2-10）。
 _SHIPPING_BG = QBrush(QColor(76, 175, 80))
 _BOUNDARY_BG = QBrush(QColor(253, 246, 227))
 _DEFAULT_BG = QBrush(QColor(255, 255, 255))
@@ -37,6 +38,7 @@ class _TreeItem(QTreeWidgetItem):
         return changed
 
     def data(self, column, role):
+        # P2-10：返回的是模块级共享画刷（只读），调用方不得原地修改
         if role == Qt.BackgroundRole and self._row_background is not None:
             return self._row_background
         return super().data(column, role)

@@ -701,6 +701,12 @@ check('C9 ConfigDialog 无校验告警',
 
 # 粘贴格式：校验通过并写入纯代码
 w_paste, root_paste, leaf_paste = make_simple_window()
+# P2-12：初始值与粘贴目标不同，禁用规范化导致粘贴中止时断言必然失败
+alt_entity = next(
+    (c for c in sorted(EntityConfigManager().get_entity_map()) if c != '01'),
+    '01')
+leaf_paste.shipping_entity = alt_entity
+leaf_paste.shipping_method = 'C'
 paste_item = find_item_by_uid(w_paste, leaf_paste.uid)
 paste_item.setCheckState(0, Qt.Checked)
 w_paste._clipboard_config = {

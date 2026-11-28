@@ -115,11 +115,13 @@ class ProgressMixin:
                 committed = True
                 self.current_shipping_order = None
                 self._clear_undo_redo()   # 清空撤销/恢复栈并失效旧发运单
-                self.refresh_tree()
-                self.update_status_bar()
+                # P2-08：元数据在 refresh_tree 之前写入；即使刷新抛错，
+                # 已整体替换的树与“当前文件/未保存/标题”仍保持一致
                 self._current_file = file_path
                 self._dirty = True
                 self._update_title()
+                self.refresh_tree()
+                self.update_status_bar()
 
             if issues:
                 self._show_structure_warning(issues)
@@ -253,30 +255,43 @@ class ProgressMixin:
                     if hasattr(self, 'edit_reviewer'):
                         self.edit_reviewer.setText(str(project_info.get('审核', '')))
 
+                # P2-08：元数据在 refresh_tree 之前写入；即使刷新抛错，
+                # 已提交的树与“当前文件/未保存/标题”仍保持一致
+                self._last_progress_path = Path(file_path)
+                self._current_file = file_path
+                self._dirty = False
+                self._update_title()
                 self.refresh_tree()
                 self._restore_expand_state()
 
                 # 加载后静默重算并恢复右侧预览，使界面与保存前一致；
                 # 结构异常时不自动计算，避免在用户确认前产出可能漏项的结果
+                calc_failed = False
                 if not issues:
-                    self.calculate(silent=True)
-                    if (self.current_shipping_order is not None
+                    calc_ok = self.calculate(silent=True)
+                    if (calc_ok and self.current_shipping_order is not None
                             and not self.current_shipping_order.empty):
                         self.refresh_table()
                         self.preview_group.setVisible(True)
+                    elif not calc_ok:
+                        # P2-06：数据已加载但结果不可用，不得再提示“加载成功”
+                        calc_failed = True
 
                 self.update_status_bar()
 
-                self._last_progress_path = Path(file_path)
-                self._current_file = file_path
-                self._dirty = False
-                self._update_title()
                 if issues:
                     self._show_structure_warning(issues)
-                self.statusBar().showMessage(f'进度已加载: {file_path}')
-                QMessageBox.information(self, '成功',
-                    f'工作进度加载成功！\n\n文件: {file_path}\n\n'
-                    f'共加载 {len(self.tree_builder.all_nodes)} 条物料数据')
+                if calc_failed:
+                    self.statusBar().showMessage('进度已加载，但自动计算失败')
+                    QMessageBox.warning(
+                        self, '提示',
+                        '工作进度已加载，但自动计算失败。\n'
+                        '请检查BOM数据（如空数量）后手动计算。')
+                else:
+                    self.statusBar().showMessage(f'进度已加载: {file_path}')
+                    QMessageBox.information(self, '成功',
+                        f'工作进度加载成功！\n\n文件: {file_path}\n\n'
+                        f'共加载 {len(self.tree_builder.all_nodes)} 条物料数据')
             except Exception as e:
                 if committed:
                     self.statusBar().showMessage('进度已加载，但界面刷新/自动计算失败')

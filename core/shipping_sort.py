@@ -42,7 +42,11 @@ def _cell_text(value) -> str:
 
 
 def normalize_entity_code(value) -> str:
-    """规范化发运主体代码：'01-机头'→'01'、'1.0'→'01'、'97.0'→'97'，空值→''"""
+    """规范化发运主体代码：'01-机头'→'01'、'1.0'→'01'、'97.0'→'97'，空值→''
+
+    Q2 规则：`代码-任意后缀` 一律按首个 '-' 之前的前缀代码解析，后缀忽略
+    （不校验后缀是否等于定义名称），用于兼容历史显示形态。
+    """
     s = _cell_text(value)
     if not s:
         return ''
@@ -58,13 +62,22 @@ def normalize_entity_code(value) -> str:
     return s
 
 
+# P2-01：方法码只接受“单字母（可选以 '-' 连接名称）”，避免 'Danger' 被截为 'D'。
+# 导入链路的 tree_builder._norm_method_code 仍保留首字母语义（A3 定稿）。
+_STRICT_METHOD_PREFIX = re.compile(r'^([A-Da-d])(?:-|$)')
+
+
 def normalize_method_code(value) -> str:
-    """规范化发运方式代码：'B-打捆'→'B'，非 A/B/C/D 原样返回"""
+    """规范化发运方式代码：'B-打捆'→'B'、' a '→'A'，其他文本原样返回
+
+    P2-01：仅当整串是单字母（可带 '-' 后缀）时才认定为方法码，
+    'Danger' 这类以 D 开头的普通文本不再被静默改写为 'D'。
+    """
     s = _cell_text(value)
     if not s:
         return ''
-    first = s[0].upper()
-    return first if first in ('A', 'B', 'C', 'D') else s
+    m = _STRICT_METHOD_PREFIX.match(s)
+    return m.group(1).upper() if m else s
 
 
 def shipping_sort_key(entity, method, remark, material_id) -> tuple:

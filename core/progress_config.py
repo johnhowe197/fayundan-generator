@@ -139,6 +139,13 @@ class ProgressFileManager:
             df = pd.read_excel(str(file_path), dtype=id_dtype)
         df = df.fillna('')
 
+        # P2-07：数量/净重保留数值列 NaN（空→NaN），避免空串在
+        # build_from_dataframe 中触发英文 float('') 错误；空数量交由
+        # 计算引擎的中文“空数量”守卫 fail-loud。
+        for col in ('数量', '子物料净重'):
+            if col in df.columns:
+                df[col] = pd.to_numeric(df[col], errors='coerce')
+
         # 验证必需字段
         required_fields = ['子物料号', '父物料号', '数量', '是否展开', 'level']
         missing = [f for f in required_fields if f not in df.columns]

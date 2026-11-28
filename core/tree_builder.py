@@ -30,6 +30,28 @@ def _safe_cell_text(value) -> str:
     return '' if s in ('', 'nan', 'NaN', 'None', 'null') else s
 
 
+def _parse_quantity(value) -> float:
+    """解析数量：空→NaN（交计算引擎中文 fail-loud），非法→中文 ValueError"""
+    s = _safe_cell_text(value)
+    if not s:
+        return float('nan')
+    try:
+        return float(s)
+    except (TypeError, ValueError):
+        raise ValueError(f'数量“{s}”不是有效数字，请检查BOM/进度数据。')
+
+
+def _parse_weight(value) -> float:
+    """解析净重：空→0（与“#### 占位符净重按 0”口径一致），非法→中文 ValueError"""
+    s = _safe_cell_text(value)
+    if not s:
+        return 0.0
+    try:
+        return float(s)
+    except (TypeError, ValueError):
+        raise ValueError(f'净重“{s}”不是有效数字，请检查BOM/进度数据。')
+
+
 def _norm_entity_code(value) -> str:
     """规范化发运主体代码：'1.0'→'01'、'1'→'01'、'98'→'98'，非数字原样返回"""
     s = _safe_cell_text(value)
@@ -210,8 +232,8 @@ class TreeBuilder:
                 drawing_no=_safe_str(row.get('图号', '')),
                 specification=_safe_str(row.get('规格', '')),
                 name=_safe_str(row.get('名称', '')),
-                quantity=float(row.get('数量', 0)),
-                weight=float(row.get('子物料净重', 0)),
+                quantity=_parse_quantity(row.get('数量', 0)),
+                weight=_parse_weight(row.get('子物料净重', 0)),
                 level=child_level,
                 expand_status='是' if child_level == 0 else '否',  # 顶级节点默认展开
                 seq_no=float(row.get('序号', 0)) if pd.notna(row.get('序号')) and str(row.get('序号', '')).strip() != '' else 0,

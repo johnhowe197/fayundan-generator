@@ -419,11 +419,14 @@ class EntityConfigManager:
             with open(tmp_file, 'w', encoding='utf-8') as f:
                 json.dump(entities, f, ensure_ascii=False, indent=2)
             os.replace(tmp_file, self._entity_file)
-            # 更新缓存，并同步默认配置源的 mtime，避免下一次读取立即失效
-            EntityConfigManager._cached_entity_map = {code: name for code, name, desc in entities}
-            EntityConfigManager._cached_entity_map_mtime_ns = (
-                EntityConfigManager._mtime_ns(
-                    EntityConfigManager._default_entity_file()))
+            # P2-11：仅默认目录保存才更新全局静态缓存；自定义 config_dir
+            # （测试/集成）写入的内容不得污染 get_static_entity_map()
+            default_file = EntityConfigManager._default_entity_file()
+            if self._entity_file == default_file:
+                EntityConfigManager._cached_entity_map = {
+                    code: name for code, name, desc in entities}
+                EntityConfigManager._cached_entity_map_mtime_ns = (
+                    EntityConfigManager._mtime_ns(default_file))
             self.last_error = ''
             return True
         except Exception as e:

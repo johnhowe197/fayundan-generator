@@ -16,6 +16,7 @@ from PyQt5.QtCore import Qt
 from core.bom_parser import read_csv_any_encoding
 from core.entity_config import EntityConfigManager
 from core.exporter import sanitize_formula_text
+from core.shipping_validation import entity_code_error
 from utils.helpers import ensure_suffix
 
 
@@ -245,6 +246,14 @@ class EntityMixin:
                 if code:
                     entities.append((code, name, desc))
 
+            # P2-03：代码本身不得含 '-'（与“代码-名称”显示形式冲突）
+            bad = [entity_code_error(c) for c, _, _ in entities
+                   if entity_code_error(c)]
+            if bad:
+                QMessageBox.warning(
+                    self, '提示', '以下定义无法保存：\n' + '\n'.join(bad))
+                return
+
             entity_mgr = EntityConfigManager()
 
             # 保存到全局定义文件。必须检查返回值：写入失败（如程序所在目录
@@ -363,6 +372,14 @@ class EntityMixin:
 
             if not entities_dict:
                 QMessageBox.warning(self, '警告', '表格中没有发运主体定义！')
+                return
+
+            # P2-03：代码本身不得含 '-'，避免保存不可用的配置
+            bad = [entity_code_error(c) for c in entities_dict
+                   if entity_code_error(c)]
+            if bad:
+                QMessageBox.warning(
+                    self, '提示', '以下定义无法保存：\n' + '\n'.join(bad))
                 return
 
             entity_mgr = EntityConfigManager()
@@ -673,10 +690,15 @@ class EntityMixin:
 
                 table.setRowCount(0)
 
+                skipped_codes = []
                 for _, row in df.iterrows():
                     code = _entity_code(row.get('代码', ''))
                     # 跳过代码为空的行，避免写入空代码或 'nan'
                     if not code:
+                        continue
+                    # P2-03：含 '-' 的代码保存后不可用，导入时跳过并累计提示
+                    if entity_code_error(code):
+                        skipped_codes.append(code)
                         continue
                     row_count = table.rowCount()
                     table.insertRow(row_count)
@@ -684,6 +706,11 @@ class EntityMixin:
                     table.setItem(row_count, 1, QTableWidgetItem(_cell_text(row.get('名称', ''))))
                     table.setItem(row_count, 2, QTableWidgetItem(_cell_text(row.get('说明', ''))))
 
+                if skipped_codes:
+                    QMessageBox.warning(
+                        self, '提示',
+                        '以下发运主体代码包含“-”，已跳过：\n'
+                        + '、'.join(skipped_codes))
                 QMessageBox.information(self, '成功', f'已导入 {table.rowCount()} 条发运主体定义')
             except Exception as e:
                 QMessageBox.critical(self, '错误', f'导入失败:\n{str(e)}')

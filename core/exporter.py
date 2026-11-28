@@ -135,16 +135,12 @@ class ShippingExporter:
             ws['F3'].alignment = left_align
             ws['F3'].border = thin_border
 
-            # 施工号值：G3
+            # 施工号值：G3-J3 合并，值后不留独立空白单元格
+            ws.merge_cells('G3:J3')
             self._set_info_text(ws, 'G3', construction_no)
             ws['G3'].alignment = left_align
-            ws['G3'].border = thin_border
-
-            # H3-J3合并为空白
-            ws.merge_cells('H3:J3')
-            ws['H3'].border = thin_border
-            ws['I3'].border = thin_border
-            ws['J3'].border = thin_border
+            for col in range(7, 11):  # G-J
+                ws.cell(row=3, column=col).border = thin_border
 
             # ========== 第4行：制作/审核信息（合并单元格）==========
             # 制作：A4-B4合并
@@ -179,15 +175,12 @@ class ShippingExporter:
             ws['F4'].border = thin_border
             ws['G4'].border = thin_border
 
-            # 总重值：H4（整数，无小数点）
+            # 总重值：H4-J4 合并，值后不留独立空白单元格
+            ws.merge_cells('H4:J4')
             ws['H4'] = f'{total_weight:,.0f} kg'
             ws['H4'].alignment = left_align
-            ws['H4'].border = thin_border
-
-            # I4-J4合并为空白
-            ws.merge_cells('I4:J4')
-            ws['I4'].border = thin_border
-            ws['J4'].border = thin_border
+            for col in range(8, 11):  # H-J
+                ws.cell(row=4, column=col).border = thin_border
 
             # ========== 第5行：表头（带边框）==========
             headers = ['序号', '物料号', '图号', '规格', '名称', '数量', '净重', '总重(kg)', '发运类型', '备注']

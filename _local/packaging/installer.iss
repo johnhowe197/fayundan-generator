@@ -38,7 +38,10 @@ CloseApplications=yes
 UsePreviousAppDir=yes
 
 [Files]
+; 仅排除运行期日志；根目录 config 由构建流程在编译前清理，
+; _internal\config 为出厂配置必须保留（不可用 config\* 排除，会误伤 _internal\config）
 Source: "{#SourceDir}\*"; DestDir: "{app}"; \
+  Excludes: "error.log"; \
   Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]

@@ -44,9 +44,16 @@ UsePreviousAppDir=yes
 Source: "{#SourceDir}\*"; DestDir: "{app}"; \
   Excludes: "error.log"; \
   Flags: ignoreversion recursesubdirs createallsubdirs
+; 用户文档：使用说明、配置说明、更新日志、README 随安装包提供
+Source: "..\..\docs\使用说明.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\..\docs\配置保存说明.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\..\CHANGELOG.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\..\README.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"
+Name: "{group}\使用说明"; Filename: "{win}\notepad.exe"; \
+  Parameters: """{app}\docs\使用说明.md"""; WorkingDir: "{app}\docs"
 Name: "{group}\卸载 {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"
 
@@ -54,3 +61,6 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "
 ; runasoriginaluser：提权安装后“立即运行”以原用户身份启动，数据与普通启动一致走 APPDATA
 Filename: "{app}\{#AppExeName}"; Description: "运行 {#AppName}"; \
   Flags: nowait postinstall skipifsilent runasoriginaluser
+; 安装完成后可选查看使用说明（默认不勾选）
+Filename: "{win}\notepad.exe"; Parameters: """{app}\docs\使用说明.md"""; \
+  Description: "查看使用说明"; Flags: postinstall nowait skipifsilent unchecked

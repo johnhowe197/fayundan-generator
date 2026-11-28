@@ -79,6 +79,7 @@ _local/*
 _local/packaging/*
 !_local/packaging/*.spec
 !_local/packaging/*.iss
+!_local/packaging/*.ps1
 # 开发编排器过程文档（方案/执行摘要/QA 报告）
 _workspace/
 

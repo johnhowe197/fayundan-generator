@@ -80,6 +80,20 @@ class ProgressMixin:
             f'{detail}\n\n'
             '请检查ERP导出的层级/父物料号是否正确。')
 
+    def _show_placeholder_warning(self, cells):
+        """提示 ERP 导出的 "####" 占位符单元格（值不可读，已按空值处理）"""
+        if not cells:
+            return
+        lines = [f'• 第{row}行「{column}」= {value!r}' for row, column, value in cells[:10]]
+        if len(cells) > 10:
+            lines.append(f'… 还有 {len(cells) - 10} 条')
+        QMessageBox.warning(
+            self, '数值占位符提示',
+            '检测到 ERP 导出的 "####" 占位符（单元格值不可读）：\n\n'
+            + '\n'.join(lines) +
+            '\n\n已按空值处理：净重按 0、数量保留为空（计算时会提示）。'
+            '请人工核对对应行并在 ERP 中确认真实数值。')
+
     def _do_import_bom(self, file_path):
         """执行BOM导入（B8：临时建树，全部成功后再整体替换）"""
         committed = False
@@ -90,6 +104,7 @@ class ProgressMixin:
                 # ---- 阶段一：在临时对象上完成所有可能失败的数据操作 ----
                 parser = BOMParser()
                 df = parser.parse(file_path)
+                placeholder_cells = list(parser.placeholder_cells)
 
                 temp_builder = TreeBuilder()
                 temp_builder.build_from_dataframe(df)   # 无根/循环引用等在此抛错
@@ -108,6 +123,8 @@ class ProgressMixin:
 
             if issues:
                 self._show_structure_warning(issues)
+            if placeholder_cells:
+                self._show_placeholder_warning(placeholder_cells)
             self.statusBar().showMessage(f'BOM数据导入成功: {file_path}')
             QMessageBox.information(self, '成功', f'BOM数据导入成功！\n\n'
                                     f'总节点数: {len(self.tree_builder.all_nodes)}')

@@ -81,6 +81,17 @@ def read_csv_any_encoding(file_path, dtype=None) -> pd.DataFrame:
     ) from last_err
 
 
+def _is_hash_placeholder(value) -> bool:
+    """识别 ERP 导出的 "####" 占位符文本
+
+    Excel 列宽不足时数字显示为 "####"，部分 ERP 导出会把该显示文本原样写成
+    单元格内容。该值本身不可读，不能当合法数值，也不应作为"非法输入"阻断导入。
+    """
+    if not isinstance(value, str):
+        return False
+    return re.fullmatch(r'#+', value.strip()) is not None
+
+
 class BOMParser:
     """BOM数据解析器"""
 
@@ -106,6 +117,8 @@ class BOMParser:
         self.project_id: str = ""
         self.original_data: Optional[pd.DataFrame] = None
         self.cleaned_data: Optional[pd.DataFrame] = None
+        # ERP "####" 占位符记录：(行号, 列名, 原始文本)，供导入后提示用户核对
+        self.placeholder_cells: list = []
 
     def _split_name_field(self, df: pd.DataFrame) -> pd.DataFrame:
         """
@@ -480,8 +493,13 @@ class BOMParser:
         numeric_values = list(numeric)
 
         bad = []
-        for pos, (value, empty) in enumerate(zip(raw, [is_empty(v) for v in raw])):
-            if empty:
+        for pos, value in enumerate(raw):
+            # ERP 把 Excel 的 "####" 显示文本原样导出：值不可读，按空值处理
+            # （净重按 0、数量保留 NaN 交计算引擎 fail-loud），并记录供导入后提示核对
+            if _is_hash_placeholder(value):
+                self.placeholder_cells.append((pos + 2, column, str(value).strip()))
+                continue
+            if is_empty(value):
                 continue
             if pd.isna(numeric_values[pos]):
                 # 表头占第 1 行，数据首行为第 2 行
@@ -510,6 +528,9 @@ class BOMParser:
         Returns:
             清洗后的DataFrame
         """
+        # 重置占位符记录（同一 parser 可能被复用）
+        self.placeholder_cells = []
+
         # 0. 入口校验：空表与必需列（给出清晰中文错误，避免裸 KeyError 堆栈）
         if df.empty:
             raise ValueError("BOM文件没有数据行（只有表头或为空），请检查文件。")

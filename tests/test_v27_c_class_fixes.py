@@ -416,7 +416,9 @@ with tempfile.TemporaryDirectory() as tmp:
     file_behavior['open'] = (str(tpl_gbk), '')
     dialog_log.clear()
     w_c3._import_entity_template(table)
-    check('C3-4 GBK 实体模板导入行数正确', table.rowCount() == 1,
+    # 模板 1 个有效代码行 + 导入后补回的锁定代码行
+    check('C3-4 GBK 实体模板导入行数正确（有效行+锁定行）',
+          table.rowCount() == 1 + len(EntityConfigManager.LOCKED_CODES),
           f"{table.rowCount()}")
     check('C3-4 GBK 实体模板代码前导零保留',
           table.item(0, 0).text() == '01', repr(table.item(0, 0).text()))

@@ -514,7 +514,10 @@ with tempfile.TemporaryDirectory() as tmp:
     file_behavior['open'] = (str(tpl), '')
     dialog_log.clear()
     w._import_entity_template(table)
-    check('导入后只保留有效代码行', table.rowCount() == 1, f"{table.rowCount()}")
+    # 有效代码行 1 行 + 导入后补回的锁定代码行；无代码/非法行已被过滤
+    check('导入后保留有效行并补回锁定行',
+          table.rowCount() == 1 + len(EntityConfigManager.LOCKED_CODES),
+          f"{table.rowCount()}")
     check("代码 1 规范化为 '01'", table.item(0, 0).text() == '01',
           repr(table.item(0, 0).text()))
     check('空名称不写 nan', table.item(0, 1).text() == '',

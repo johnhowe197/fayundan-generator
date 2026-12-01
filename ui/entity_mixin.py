@@ -48,6 +48,45 @@ def _entity_code(value) -> str:
     return s
 
 
+def _duplicate_codes(codes):
+    """返回重复出现的代码列表（保持首次重复出现的顺序，天然去重）"""
+    seen = set()
+    dups = []
+    for code in codes:
+        if code in seen:
+            if code not in dups:
+                dups.append(code)
+        else:
+            seen.add(code)
+    return dups
+
+
+def _collect_entity_rows(table):
+    """从发运主体定义表格收集行并检测重复代码
+
+    跳过代码为空的行。代码先经 _entity_code 规范化（1.0→01），
+    因此规范化后重复（如 01 与 1.0）也会被判为重复。
+
+    Args:
+        table: QTableWidget，列为 代码/名称/说明
+
+    Returns:
+        (rows, duplicate_codes)：
+        - rows: [(code, name, desc), ...]（保持表格行序）
+        - duplicate_codes: 重复代码列表；无重复时为空列表
+    """
+    rows = []
+    for row in range(table.rowCount()):
+        code = _entity_code(table.item(row, 0).text() if table.item(row, 0) else '')
+        if not code:
+            continue
+        name = _cell_text(table.item(row, 1).text() if table.item(row, 1) else '')
+        desc = _cell_text(table.item(row, 2).text() if table.item(row, 2) else '')
+        rows.append((code, name, desc))
+    dups = _duplicate_codes([code for code, _, _ in rows])
+    return rows, dups
+
+
 class EntityMixin:
     """发运主体定义 UI Mixin"""
 
@@ -238,13 +277,16 @@ class EntityMixin:
     def _save_entity_definition(self, table, dialog):
         """保存发运主体定义"""
         try:
-            entities = []
-            for row in range(table.rowCount()):
-                code = _entity_code(table.item(row, 0).text() if table.item(row, 0) else '')
-                name = _cell_text(table.item(row, 1).text() if table.item(row, 1) else '')
-                desc = _cell_text(table.item(row, 2).text() if table.item(row, 2) else '')
-                if code:
-                    entities.append((code, name, desc))
+            entities, dups = _collect_entity_rows(table)
+
+            # 唯一性拦截：新增行填入已存在（含锁定）代码时，若继续保存，
+            # 靠后的新行会覆盖靠前的固定定义（表现为固定行名称被冲掉）。
+            if dups:
+                QMessageBox.warning(
+                    self, '提示',
+                    '以下发运主体代码重复，未保存（固定定义不会被覆盖）：\n'
+                    f'{"、".join(dups)}\n\n请修改为唯一代码后再保存。')
+                return
 
             # P2-03：代码本身不得含 '-'（与“代码-名称”显示形式冲突）
             bad = [entity_code_error(c) for c, _, _ in entities
@@ -363,12 +405,17 @@ class EntityMixin:
                 QMessageBox.warning(self, '警告', '预设名称不能为空！')
                 return
 
-            entities_dict = {}
-            for row in range(table.rowCount()):
-                code = _entity_code(table.item(row, 0).text() if table.item(row, 0) else '')
-                name = _cell_text(table.item(row, 1).text() if table.item(row, 1) else '')
-                if code:
-                    entities_dict[code] = name
+            rows, dups = _collect_entity_rows(table)
+
+            # 唯一性拦截：与「保存」一致，避免重复代码导致后行覆盖前行
+            if dups:
+                QMessageBox.warning(
+                    self, '提示',
+                    '以下发运主体代码重复，未保存（固定定义不会被覆盖）：\n'
+                    f'{"、".join(dups)}\n\n请修改为唯一代码后再保存。')
+                return
+
+            entities_dict = {code: name for code, name, _ in rows}
 
             if not entities_dict:
                 QMessageBox.warning(self, '警告', '表格中没有发运主体定义！')
@@ -532,13 +579,16 @@ class EntityMixin:
         if target_row < 0 or target_row >= table.rowCount():
             return
 
+        # 交换整格 item（takeItem 取出后放回对侧），而不是复制文本新建 item：
+        # 新建 QTableWidgetItem 会丢失锁定行的“不可编辑/灰底”属性，导致
+        # 固定定义被移动后变成可编辑（历史缺陷）。
         for col in range(table.columnCount()):
-            current_item = table.item(current_row, col)
-            target_item = table.item(target_row, col)
-            current_text = current_item.text() if current_item else ''
-            target_text = target_item.text() if target_item else ''
-            table.setItem(current_row, col, QTableWidgetItem(target_text))
-            table.setItem(target_row, col, QTableWidgetItem(current_text))
+            current_item = table.takeItem(current_row, col)
+            target_item = table.takeItem(target_row, col)
+            if target_item is not None:
+                table.setItem(current_row, col, target_item)
+            if current_item is not None:
+                table.setItem(target_row, col, current_item)
 
         table.selectRow(target_row)
 
@@ -688,9 +738,9 @@ class EntityMixin:
                         QMessageBox.warning(self, '警告', f'文件格式不正确！\n需要包含列: {required_columns}')
                         return
 
-                table.setRowCount(0)
-
+                # 先收集并校验，确认无误后再重建表格，避免中途失败把原内容清空
                 skipped_codes = []
+                imported_rows = []
                 for _, row in df.iterrows():
                     code = _entity_code(row.get('代码', ''))
                     # 跳过代码为空的行，避免写入空代码或 'nan'
@@ -700,11 +750,53 @@ class EntityMixin:
                     if entity_code_error(code):
                         skipped_codes.append(code)
                         continue
-                    row_count = table.rowCount()
-                    table.insertRow(row_count)
-                    table.setItem(row_count, 0, QTableWidgetItem(code))
-                    table.setItem(row_count, 1, QTableWidgetItem(_cell_text(row.get('名称', ''))))
-                    table.setItem(row_count, 2, QTableWidgetItem(_cell_text(row.get('说明', ''))))
+                    imported_rows.append((
+                        code,
+                        _cell_text(row.get('名称', '')),
+                        _cell_text(row.get('说明', ''))))
+
+                # 模板内部重复代码：直接取消导入，保持表格原样
+                dup_in_file = _duplicate_codes([c for c, _, _ in imported_rows])
+                if dup_in_file:
+                    QMessageBox.warning(
+                        self, '提示',
+                        '模板中存在重复的发运主体代码，已取消导入：\n'
+                        + '、'.join(dup_in_file))
+                    return
+
+                # 锁定代码强制使用系统默认定义（名称/说明不可被模板改写），
+                # 模板缺失的锁定代码补回，恢复“固定不可修改”语义
+                locked_defs = [
+                    (c, n, d) for c, n, d in EntityConfigManager.DEFAULT_ENTITIES
+                    if c in EntityConfigManager.LOCKED_CODES]
+                locked_map = {c: (c, n, d) for c, n, d in locked_defs}
+
+                merged = []
+                seen_locked = set()
+                for code, name, desc in imported_rows:
+                    if code in locked_map:
+                        if code not in seen_locked:
+                            merged.append(locked_map[code])
+                            seen_locked.add(code)
+                    else:
+                        merged.append((code, name, desc))
+                for code, name, desc in locked_defs:
+                    if code not in seen_locked:
+                        merged.append((code, name, desc))
+
+                # 重建表格并恢复锁定保护（先按结果行数分配，再逐格写入）
+                table.setRowCount(len(merged))
+                for i, (code, name, desc) in enumerate(merged):
+                    item_code = QTableWidgetItem(code)
+                    item_name = QTableWidgetItem(name)
+                    item_desc = QTableWidgetItem(desc)
+                    if code in EntityConfigManager.LOCKED_CODES:
+                        for item in (item_code, item_name, item_desc):
+                            item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                            item.setBackground(QColor(240, 240, 240))
+                    table.setItem(i, 0, item_code)
+                    table.setItem(i, 1, item_name)
+                    table.setItem(i, 2, item_desc)
 
                 if skipped_codes:
                     QMessageBox.warning(

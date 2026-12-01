@@ -48,6 +48,17 @@ def _entity_code(value) -> str:
     return s
 
 
+def _strip_formula_prefix(text):
+    """剥离 sanitize_formula_text 导出时为防公式注入加的单个前导单引号
+
+    仅当形如 '= / '+ / '- / '@（单引号 + 公式触发符）时剥离，
+    避免误伤用户真实以单引号开头的文本。
+    """
+    if len(text) >= 2 and text[0] == "'" and text[1] in '=+-@':
+        return text[1:]
+    return text
+
+
 def _duplicate_codes(codes):
     """返回重复出现的代码列表（保持首次重复出现的顺序，天然去重）"""
     seen = set()
@@ -200,6 +211,16 @@ class EntityMixin:
         btn_import = QPushButton('导入模板')
         btn_import.clicked.connect(lambda: self._import_entity_template(table))
         btn_layout.addWidget(btn_import)
+
+        btn_export_json = QPushButton('导出 JSON')
+        btn_export_json.setToolTip('导出为与 config/entity_definition.json 同构的 JSON（备份/迁移/手工编辑）')
+        btn_export_json.clicked.connect(lambda: self._export_entity_json(table))
+        btn_layout.addWidget(btn_export_json)
+
+        btn_import_json = QPushButton('导入 JSON')
+        btn_import_json.setToolTip('从 JSON 导入发运主体定义')
+        btn_import_json.clicked.connect(lambda: self._import_entity_json(table))
+        btn_layout.addWidget(btn_import_json)
 
         layout.addLayout(btn_layout)
 
@@ -725,7 +746,8 @@ class EntityMixin:
             try:
                 # 代码列按字符串读取，避免 "01" 被读成整数 1 丢失前导零（A9）
                 # C3：CSV 使用共享编码回退函数，兼容 ERP 的 GBK/GB18030 导出
-                if Path(file_path).suffix.lower() == '.csv':
+                is_csv = Path(file_path).suffix.lower() == '.csv'
+                if is_csv:
                     df = read_csv_any_encoding(file_path, dtype=str)
                 else:
                     df = pd.read_excel(file_path, dtype=str)
@@ -742,7 +764,16 @@ class EntityMixin:
                 skipped_codes = []
                 imported_rows = []
                 for _, row in df.iterrows():
-                    code = _entity_code(row.get('代码', ''))
+                    code_raw = row.get('代码', '')
+                    name_raw = row.get('名称', '')
+                    desc_raw = row.get('说明', '')
+                    if is_csv:
+                        # CSV 导出会为公式触发符加前导单引号，导入时还原，
+                        # 修复 = 开头文本 round-trip 变成 "'=..." 的缺陷
+                        code_raw = _strip_formula_prefix(_cell_text(code_raw))
+                        name_raw = _strip_formula_prefix(_cell_text(name_raw))
+                        desc_raw = _strip_formula_prefix(_cell_text(desc_raw))
+                    code = _entity_code(code_raw)
                     # 跳过代码为空的行，避免写入空代码或 'nan'
                     if not code:
                         continue
@@ -751,58 +782,155 @@ class EntityMixin:
                         skipped_codes.append(code)
                         continue
                     imported_rows.append((
-                        code,
-                        _cell_text(row.get('名称', '')),
-                        _cell_text(row.get('说明', ''))))
+                        code, _cell_text(name_raw), _cell_text(desc_raw)))
 
-                # 模板内部重复代码：直接取消导入，保持表格原样
-                dup_in_file = _duplicate_codes([c for c, _, _ in imported_rows])
-                if dup_in_file:
-                    QMessageBox.warning(
-                        self, '提示',
-                        '模板中存在重复的发运主体代码，已取消导入：\n'
-                        + '、'.join(dup_in_file))
-                    return
-
-                # 锁定代码强制使用系统默认定义（名称/说明不可被模板改写），
-                # 模板缺失的锁定代码补回，恢复“固定不可修改”语义
-                locked_defs = [
-                    (c, n, d) for c, n, d in EntityConfigManager.DEFAULT_ENTITIES
-                    if c in EntityConfigManager.LOCKED_CODES]
-                locked_map = {c: (c, n, d) for c, n, d in locked_defs}
-
-                merged = []
-                seen_locked = set()
-                for code, name, desc in imported_rows:
-                    if code in locked_map:
-                        if code not in seen_locked:
-                            merged.append(locked_map[code])
-                            seen_locked.add(code)
-                    else:
-                        merged.append((code, name, desc))
-                for code, name, desc in locked_defs:
-                    if code not in seen_locked:
-                        merged.append((code, name, desc))
-
-                # 重建表格并恢复锁定保护（先按结果行数分配，再逐格写入）
-                table.setRowCount(len(merged))
-                for i, (code, name, desc) in enumerate(merged):
-                    item_code = QTableWidgetItem(code)
-                    item_name = QTableWidgetItem(name)
-                    item_desc = QTableWidgetItem(desc)
-                    if code in EntityConfigManager.LOCKED_CODES:
-                        for item in (item_code, item_name, item_desc):
-                            item.setFlags(item.flags() & ~Qt.ItemIsEditable)
-                            item.setBackground(QColor(240, 240, 240))
-                    table.setItem(i, 0, item_code)
-                    table.setItem(i, 1, item_name)
-                    table.setItem(i, 2, item_desc)
-
-                if skipped_codes:
-                    QMessageBox.warning(
-                        self, '提示',
-                        '以下发运主体代码包含“-”，已跳过：\n'
-                        + '、'.join(skipped_codes))
-                QMessageBox.information(self, '成功', f'已导入 {table.rowCount()} 条发运主体定义')
+                self._apply_imported_entity_rows(
+                    table, imported_rows, skipped_codes, '模板')
             except Exception as e:
                 QMessageBox.critical(self, '错误', f'导入失败:\n{str(e)}')
+
+    def _apply_imported_entity_rows(self, table, imported_rows,
+                                    skipped_codes, source_label='模板'):
+        """合并锁定代码并重建发运主体表格（Excel/CSV 与 JSON 导入共用）
+
+        - 导入内容内部有重复代码：取消导入，保持表格原样；
+        - 锁定代码强制使用系统默认名称/说明，缺失的补回；
+        - 重建后恢复锁定行的“不可编辑 + 灰底”。
+
+        Args:
+            table: 目标 QTableWidget
+            imported_rows: [(code, name, desc), ...]，code 已规范化、已过滤空/非法
+            skipped_codes: 因含 '-' 被跳过的代码（仅用于提示）
+            source_label: 提示文案里的来源名（如“模板”“JSON”）
+        """
+        dup_in_file = _duplicate_codes([c for c, _, _ in imported_rows])
+        if dup_in_file:
+            QMessageBox.warning(
+                self, '提示',
+                f'{source_label}中存在重复的发运主体代码，已取消导入：\n'
+                + '、'.join(dup_in_file))
+            return
+
+        # 锁定代码强制使用系统默认定义（名称/说明不可被导入内容改写）
+        locked_defs = [
+            (c, n, d) for c, n, d in EntityConfigManager.DEFAULT_ENTITIES
+            if c in EntityConfigManager.LOCKED_CODES]
+        locked_map = {c: (c, n, d) for c, n, d in locked_defs}
+
+        merged = []
+        seen_locked = set()
+        for code, name, desc in imported_rows:
+            if code in locked_map:
+                if code not in seen_locked:
+                    merged.append(locked_map[code])
+                    seen_locked.add(code)
+            else:
+                merged.append((code, name, desc))
+        for code, name, desc in locked_defs:
+            if code not in seen_locked:
+                merged.append((code, name, desc))
+
+        # 重建表格并恢复锁定保护（先按结果行数分配，再逐格写入）
+        table.setRowCount(len(merged))
+        for i, (code, name, desc) in enumerate(merged):
+            item_code = QTableWidgetItem(code)
+            item_name = QTableWidgetItem(name)
+            item_desc = QTableWidgetItem(desc)
+            if code in EntityConfigManager.LOCKED_CODES:
+                for item in (item_code, item_name, item_desc):
+                    item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                    item.setBackground(QColor(240, 240, 240))
+            table.setItem(i, 0, item_code)
+            table.setItem(i, 1, item_name)
+            table.setItem(i, 2, item_desc)
+
+        if skipped_codes:
+            QMessageBox.warning(
+                self, '提示',
+                '以下发运主体代码包含“-”，已跳过：\n'
+                + '、'.join(skipped_codes))
+        QMessageBox.information(self, '成功', f'已导入 {table.rowCount()} 条发运主体定义')
+
+    def _export_entity_json(self, table):
+        """导出发运主体定义为 JSON（与 config/entity_definition.json 同构）"""
+        import json
+
+        file_path, _ = QFileDialog.getSaveFileName(
+            self, '导出发运主体定义(JSON)', '发运主体定义.json',
+            'JSON文件 (*.json)')
+        if not file_path:
+            return
+
+        try:
+            file_path = ensure_suffix(file_path, '.json')
+            rows = []
+            for row in range(table.rowCount()):
+                code = table.item(row, 0).text() if table.item(row, 0) else ''
+                name = table.item(row, 1).text() if table.item(row, 1) else ''
+                desc = table.item(row, 2).text() if table.item(row, 2) else ''
+                rows.append([code, name, desc])
+            with open(file_path, 'w', encoding='utf-8') as f:
+                json.dump(rows, f, ensure_ascii=False, indent=2)
+            QMessageBox.information(
+                self, '成功',
+                f'已导出 JSON：\n{file_path}\n\n'
+                '该文件与 config/entity_definition.json 同构，可直接用于备份/迁移。')
+        except Exception as e:
+            QMessageBox.critical(self, '错误', f'导出 JSON 失败:\n{str(e)}')
+
+    def _import_entity_json(self, table):
+        """从 JSON 导入发运主体定义
+
+        支持三种结构：
+        - [[code, name, desc], ...]                    （entity_definition.json 同构）
+        - [{"代码"/"code":.., "名称"/"name":.., ...}, ...]
+        - {"entities": {code: name, ...}}              （shipping_presets.json 的 entities）
+        """
+        import json
+
+        file_path, _ = QFileDialog.getOpenFileName(
+            self, '导入发运主体定义(JSON)', '',
+            'JSON文件 (*.json);;所有文件 (*.*)')
+        if not file_path:
+            return
+
+        try:
+            with open(file_path, 'r', encoding='utf-8-sig') as f:
+                data = json.load(f)
+
+            skipped_codes = []
+            imported_rows = []
+
+            def add_row(code_raw, name_raw, desc_raw):
+                code = _entity_code(code_raw)
+                if not code:
+                    return
+                if entity_code_error(code):
+                    skipped_codes.append(code)
+                    return
+                imported_rows.append(
+                    (code, _cell_text(name_raw), _cell_text(desc_raw)))
+
+            if isinstance(data, dict) and isinstance(data.get('entities'), dict):
+                for code, name in data['entities'].items():
+                    add_row(code, name, '')
+            elif isinstance(data, list):
+                for item in data:
+                    if isinstance(item, (list, tuple)):
+                        vals = list(item) + ['', '', '']
+                        add_row(vals[0], vals[1], vals[2])
+                    elif isinstance(item, dict):
+                        add_row(
+                            item.get('代码', item.get('code', '')),
+                            item.get('名称', item.get('name', '')),
+                            item.get('说明', item.get('desc', '')))
+            else:
+                QMessageBox.warning(
+                    self, '警告',
+                    'JSON 结构无法识别：需为列表，或含 entities 的对象。')
+                return
+
+            self._apply_imported_entity_rows(
+                table, imported_rows, skipped_codes, 'JSON')
+        except Exception as e:
+            QMessageBox.critical(self, '错误', f'导入 JSON 失败:\n{str(e)}')

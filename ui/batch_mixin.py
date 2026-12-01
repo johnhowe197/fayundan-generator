@@ -878,4 +878,126 @@ class BatchMixin:
         paste_fmt_action.setEnabled(self._clipboard_config is not None)
         paste_fmt_action.triggered.connect(self._paste_format_to_checked)
 
+        # 一键以当前节点为模板，把发运字段套用到全树相同物料。
+        # 仅对有效发运单元启用（展开=否 且 主体、方式均已设置）。
+        apply_same_action = menu.addAction('♻️ 套用到相同物料')
+        apply_same_action.setEnabled(
+            node.expand_status == '否'
+            and bool(node.shipping_entity)
+            and bool(node.shipping_method))
+        apply_same_action.triggered.connect(
+            lambda: self.apply_to_same_material(node))
+
         menu.exec_(self.tree_widget.mapToGlobal(pos))
+
+    def apply_to_same_material(self, source):
+        """以当前节点为模板，把发运配置套用到全树相同物料
+
+        相同物料判定：物料号、图号、名称三者均相同（去首尾空白后比较）。
+        仅写入发运主体/发运方式/备注，绝不改动“是否展开”状态。
+        自动跳过：源节点自身、顶级节点、隐藏节点、有子件的中间装配件、
+        以及配置已与模板完全一致的节点。
+
+        Args:
+            source: 作为模板的 BOM 节点
+        """
+        if source is None:
+            return
+        # 模板必须是有效发运单元，否则无从取用发运字段
+        if (source.expand_status != '否'
+                or not source.shipping_entity
+                or not source.shipping_method):
+            QMessageBox.information(
+                self, '提示',
+                '当前节点不是有效发运单元。\n\n'
+                '套用模板需要“是否展开=否”且已设置发运主体和发运方式。\n'
+                '请选择一个已维护发运配置的节点作为模板。')
+            return
+
+        key = self._same_material_key(source)
+        targets = []
+        skip_top = 0        # 顶级节点
+        skip_hidden = 0     # 隐藏节点（位于“否”边界之下）
+        skip_assembly = 0   # 有子件的中间装配件 / “展开=是”节点
+        skip_same = 0       # 配置已与模板一致
+
+        for node in self.tree_builder.all_nodes:
+            if node is source:
+                continue
+            if self._same_material_key(node) != key:
+                continue
+            # 命中同一物料，逐项过滤不适用的节点
+            if node.level == 0:
+                skip_top += 1
+                continue
+            if self._is_node_hidden(node):
+                skip_hidden += 1
+                continue
+            # 有子件的中间装配件、以及“展开=是”的节点不是发运单元，跳过
+            if node.children or node.expand_status == '是':
+                skip_assembly += 1
+                continue
+            if (node.shipping_entity == source.shipping_entity
+                    and node.shipping_method == source.shipping_method
+                    and node.remark == source.remark):
+                skip_same += 1
+                continue
+            targets.append(node)
+
+        skip_details = self._same_material_skip_text(
+            skip_top, skip_hidden, skip_assembly, skip_same)
+
+        if not targets:
+            msg = '没有可套用的其他相同物料节点。'
+            if skip_details:
+                msg += '\n\n已跳过：\n' + skip_details
+            QMessageBox.information(self, '提示', msg)
+            return
+
+        # 确有变更才压撤销点：一次操作 = 一个撤销点，空操作不污染撤销栈
+        self._save_state()
+        for node in targets:
+            node.shipping_entity = source.shipping_entity
+            node.shipping_method = source.shipping_method
+            node.remark = source.remark
+        self.refresh_tree(preserve_expand_state=True)
+        self.update_status_bar()
+
+        remark_desc = f'，备注={source.remark}' if source.remark else ''
+        msg = (f'已套用到 {len(targets)} 个相同物料节点\n'
+               f'（主体={source.shipping_entity}，方式={source.shipping_method}{remark_desc}）')
+        if skip_details:
+            msg += '\n\n另跳过：\n' + skip_details
+        QMessageBox.information(self, '成功', msg)
+
+    def _apply_same_material_current(self):
+        """快捷键入口（Ctrl+Shift+M）：以当前选中节点为模板套用到相同物料"""
+        item = self.tree_widget.currentItem()
+        if not item:
+            QMessageBox.information(self, '提示',
+                '请先在树中选中一个已维护发运配置的节点。')
+            return
+        node = item.data(1, Qt.UserRole)
+        if node:
+            self.apply_to_same_material(node)
+
+    @staticmethod
+    def _same_material_key(node):
+        """相同物料判定键：物料号 + 图号 + 名称（去首尾空白）"""
+        return (node.material_id.strip(),
+                node.drawing_no.strip(),
+                node.name.strip())
+
+    @staticmethod
+    def _same_material_skip_text(skip_top, skip_hidden, skip_assembly, skip_same):
+        """构造“跳过项”分类说明文本"""
+        lines = []
+        if skip_top:
+            lines.append(f'  · 顶级节点 {skip_top} 个')
+        if skip_hidden:
+            lines.append(f'  · 隐藏节点 {skip_hidden} 个')
+        if skip_assembly:
+            lines.append(f'  · 中间装配件 {skip_assembly} 个（有子件或“展开=是”）')
+        if skip_same:
+            lines.append(f'  · 配置已一致 {skip_same} 个')
+        return '\n'.join(lines)

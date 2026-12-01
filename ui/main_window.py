@@ -595,6 +595,8 @@ class MainWindow(QMainWindow, TreeMixin, ConfigMixin, BatchMixin,
         QShortcut(QKeySequence.Save, self, self.save_progress)
         QShortcut(QKeySequence('Ctrl+Shift+C'), self, self._shortcut_copy_format)
         QShortcut(QKeySequence('Ctrl+Shift+V'), self, self._paste_format_to_checked)
+        # 以当前选中节点为模板，套用发运字段到全树相同物料（物料号+图号+名称全等）
+        QShortcut(QKeySequence('Ctrl+Shift+M'), self, self._apply_same_material_current)
 
         self._clipboard_config = None
         self._custom_config = {'shipping_entity': '', 'shipping_method': ''}

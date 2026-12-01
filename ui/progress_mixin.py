@@ -261,7 +261,9 @@ class ProgressMixin:
                 self._current_file = file_path
                 self._dirty = False
                 self._update_title()
-                self.refresh_tree()
+                # 加载进度前 tree_builder 已在 240 行整体替换，旧树 item 携带的是旧 BOMNode；
+                # uid 全局单调递增、不会复用，保留旧展开状态必然零命中，直接跳过
+                self.refresh_tree(preserve_expand_state=False)
                 self._restore_expand_state()
 
                 # 加载后静默重算并恢复右侧预览，使界面与保存前一致；

@@ -323,25 +323,56 @@ class TreeMixin:
         return changed
 
     def _restore_expand_state(self):
-        """恢复树的展开状态：展开所有expand_status='是'的节点（只展开下一级）"""
+        """恢复树的展开状态：让所有“是否展开=是”的节点可见并展开。
+
+        不能像旧实现那样只在“是”节点上递归：数据中可能存在“祖先否、自身是”
+        的组合，祖先为“否”时 _add_tree_item/_hide_children 会隐藏整条后代链，
+        若遇到“否”就停止递归，这些“是”节点将永远不会被访问。
+        """
         for i in range(self.tree_widget.topLevelItemCount()):
-            item = self.tree_widget.topLevelItem(i)
-            self._restore_item_expand(item)
+            self._restore_item_expand(self.tree_widget.topLevelItem(i))
 
     def _restore_item_expand(self, item):
-        """
-        递归恢复单个节点的展开状态
-
-        Args:
-            item: 树节点项
-        """
+        """递归恢复单个“是”节点；对“否”节点只继续向下查找，不展开其子件。"""
         node = item.data(1, Qt.UserRole)
         if node and node.expand_status == '是':
-            self._show_children(item)
-            self.tree_widget.expandItem(item)
-            # 递归处理子节点
-            for i in range(item.childCount()):
-                self._restore_item_expand(item.child(i))
+            # 祖先可能是“否”边界：先把到本节点的路径逐级暴露，否则仍被隐藏
+            self._reveal_path_to_item(item)
+            # 叶子节点没有子件，避免出现空的展开箭头
+            if item.childCount() > 0:
+                self._show_children(item)
+                self.tree_widget.expandItem(item)
+
+        # 无论当前节点是“是”还是“否”都要继续递归，
+        # 才能找到“祖先否、自身是”的节点
+        for i in range(item.childCount()):
+            self._restore_item_expand(item.child(i))
+
+    def _reveal_path_to_item(self, item):
+        """沿祖先链逐级暴露 item 的可见路径。
+
+        与 _show_children 的区别：本函数只恢复“路径上的节点”，不调用
+        _show_children(父项)，避免把“否”边界下用户本意隐藏的兄弟节点一并暴露。
+        可见性 = 路径节点 setHidden(False) + 祖先 setChildIndicatorPolicy(ShowIndicator)
+        并 expandItem，使路径子项真正显示出来。
+        """
+        chain = []
+        cur = item
+        while cur is not None:
+            chain.append(cur)
+            cur = cur.parent()
+
+        # 自顶向下：先保证父项可见、可展开，再处理路径子项
+        for cur in reversed(chain):
+            cur.setHidden(False)
+            # 祖先为“否”时 _hide_children 曾清除可编辑/可勾选标志，一并恢复
+            cur.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable |
+                         Qt.ItemIsUserCheckable | Qt.ItemIsEditable)
+            parent = cur.parent()
+            if parent is not None:
+                parent.setChildIndicatorPolicy(
+                    QTreeWidgetItem.ChildIndicatorPolicy.ShowIndicator)
+                self.tree_widget.expandItem(parent)
 
     def expand_all_children(self, item):
         """

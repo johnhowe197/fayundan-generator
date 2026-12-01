@@ -44,6 +44,82 @@ from version import APP_VERSION
 
 app_data_dir = get_writable_app_dir()
 
+# 单实例锁文件名：固定放在可写数据目录下，绝不使用 PyInstaller 的
+# _MEIxxxx 临时解压目录（onefile 每次启动解压路径都不同，无法跨实例互斥）
+LOCK_FILE_NAME = 'app.lock'
+
+_instance_lock = None
+_instance_lock_warning = ''
+
+
+def _show_already_running_message(lock_path, lock_info=None):
+    """已有实例时显示中文提示（windowed 打包下没有控制台，必须弹窗）。"""
+    pid_text = ''
+    if lock_info and lock_info[0] and lock_info[1]:
+        pid_text = f'（PID: {lock_info[1]}）'
+    title = '发运单生成器已在运行'
+    text = (
+        f'检测到发运单生成器已在运行{pid_text}。\n\n'
+        '为避免多个实例同时写入日志、配置和进度文件，本次启动已退出。\n'
+        '请切换到已打开的窗口。\n\n'
+        '如果确认没有正在使用的窗口（上次可能异常退出），\n'
+        '请稍等几秒后重试；锁会在上次进程结束后自动失效。\n\n'
+        f'锁文件：{lock_path}'
+    )
+    try:
+        from PyQt5.QtWidgets import QApplication, QMessageBox
+        _app = QApplication.instance() or QApplication([])
+        QMessageBox.information(None, title, text)
+        return
+    except Exception:
+        pass  # 无显示环境/启动早期 Qt 不可用，走原生兜底
+
+    try:
+        # windowed 模式下 sys.stderr 可能为 None，用系统弹窗兜底
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(0, text, title, 0x40)
+    except Exception:
+        if sys.stderr is not None:
+            print(f'{title}: {text}', file=sys.stderr)
+
+
+def _acquire_single_instance_lock(lock_path):
+    """获取单实例锁。
+
+    选型 QLockFile：锁文件路径固定、记录 PID/主机名/应用名，持有进程被强杀后
+    tryLock() 能自动清理残留锁；QSharedMemory 无法给出持有者信息，且跨平台
+    残留清理语义更复杂。
+
+    Returns:
+        (lock, warning)：
+        - 成功：返回 (QLockFile, '')
+        - 已有活动实例：显示提示后直接 sys.exit(0)
+        - 锁文件无法创建：返回 (None, 告警文本)，放行启动
+    """
+    try:
+        from PyQt5.QtCore import QLockFile
+    except Exception as e:
+        return None, f'单实例锁不可用（PyQt5.QtCore 导入失败），跳过检查: {e}'
+
+    lock = QLockFile(str(lock_path))
+    # 关闭“按锁文件年龄判定过期”的启发式：长运行实例不会被误判为残留；
+    # 残留锁是否可清理只取决于记录的 PID 是否仍存活（强杀后可自愈）。
+    lock.setStaleLockTime(0)
+    if lock.tryLock(100):
+        return lock, ''
+    if lock.error() == QLockFile.LockFailedError:
+        _show_already_running_message(lock_path, lock.getLockInfo())
+        sys.exit(0)  # 需求要求：明确提示后正常退出，退出码 0
+    # 权限/未知错误不阻断启动；正常数据目录已通过真实写入探测
+    return None, f'无法创建单实例锁 {lock_path}（error={lock.error()}），已跳过检查'
+
+
+if __name__ == '__main__':
+    # 必须在 _setup_logging 之前获取：否则第二个实例已经打开并可能写坏同一 error.log。
+    # 被测试/工具 import main 时不加锁，保持模块可导入（tests C10-7）。
+    _instance_lock, _instance_lock_warning = _acquire_single_instance_lock(
+        app_data_dir / LOCK_FILE_NAME)
+
 
 def _setup_logging(log_file, debug=None):
     """配置日志：文件轮转 + 控制台同格式同级别
@@ -82,6 +158,11 @@ def _setup_logging(log_file, debug=None):
 # 设置日志
 log_file = get_log_file()
 _setup_logging(log_file)
+
+if _instance_lock_warning:
+    logging.warning(_instance_lock_warning)
+if _instance_lock is not None:
+    logging.info(f'单实例锁: {app_data_dir / LOCK_FILE_NAME}')
 
 if _stdout_wrap_error is not None:
     logging.debug(f'控制台输出编码包装失败（不影响主流程）: {_stdout_wrap_error}')
@@ -198,4 +279,9 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    finally:
+        # 正常退出/异常退出都显式释放；异常强杀时由 QLockFile 的 PID 检测自愈
+        if _instance_lock is not None:
+            _instance_lock.unlock()

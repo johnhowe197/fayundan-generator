@@ -121,8 +121,8 @@ python main.py
 # 安装PyInstaller
 pip install pyinstaller
 
-# 推荐：onedir 打包（产物 dist/ShippingOrderGenerator2.8.0/，含 EXE 与 _internal/）
-pyinstaller "_local/packaging/发运单生成器v2.8.0-onedir.spec"
+# 推荐：onedir 打包（产物 dist/ShippingOrderGenerator2.8.1/，含 EXE 与 _internal/）
+pyinstaller "_local/packaging/发运单生成器v2.8.1-onedir.spec"
 
 # 便携备选：onefile 打包（保留的历史配置）
 pyinstaller "_local/packaging/发运单生成器v2.6.0.spec"
@@ -131,10 +131,10 @@ pyinstaller "_local/packaging/发运单生成器v2.6.0.spec"
 安装包（需 Inno Setup 6.3+，先完成 onedir 打包）：
 
 ```powershell
-iscc /DAppVersion=2.8.0 "_local\packaging\installer.iss"
+iscc /DAppVersion=2.8.1 "_local\packaging\installer.iss"
 ```
 
-产物为 `dist/installer/发运单生成器-2.8.0-setup.exe`。数据目录规则、升级与
+产物为 `dist/installer/发运单生成器-2.8.1-setup.exe`。数据目录规则、升级与
 卸载说明见 [docs/打包发布说明.md](docs/打包发布说明.md)。
 
 ---
@@ -253,11 +253,10 @@ A: 请确保使用UTF-8编码保存文件。系统默认使用UTF-8-BOM编码，
 
 ## 当前版本
 
-**v2.8.0** (2026-11-28)
+**v2.8.1** (2026-12-01)
 
-- 打包改造：EXE 目录不可写时自动回退 `%APPDATA%\ShippingOrderGenerator`
-- 新增 onedir 打包配置与 Inno Setup 安装包脚本
-- 新增 `version.py` 作为唯一版本来源
+- 新增「♻️ 套用到相同物料」：按物料号+图号+名称跨组件批量套用发运配置（`Ctrl+Shift+M`）
+- 修复发运主体定义重复代码覆盖固定行、上移/下移与导入模板丢失锁定保护
 - 详细更新日志请查看 [CHANGELOG.md](CHANGELOG.md)
 
 ---

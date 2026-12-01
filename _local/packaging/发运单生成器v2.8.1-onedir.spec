@@ -1,12 +1,12 @@
 # -*- mode: python ; coding: utf-8 -*-
-# v2.8.0 打包配置 - onedir模式（EXE + _internal 目录）
+# v2.8.1 打包配置 - onedir模式（EXE + _internal 目录）
 #
 # 说明：config 目录随包打进 _MEIPASS（onedir 下为 _internal/config）作为
 # "出厂默认配置"（只读）。运行时用户修改的发运主体/预设会写入可写数据目录
 # （EXE 所在目录 config/，不可写时回退 %APPDATA%\ShippingOrderGenerator），
 # 首次运行自动从包内出厂配置播种。
 #
-# 构建：pyinstaller "_local/packaging/发运单生成器v2.8.0-onedir.spec"
+# 构建：pyinstaller "_local/packaging/发运单生成器v2.8.1-onedir.spec"
 
 import os
 

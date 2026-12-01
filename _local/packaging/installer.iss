@@ -1,7 +1,7 @@
 ; 发运单生成器 Inno Setup 脚本（Inno Setup 6.3+，{autopf} 需要 6.3）
 ;
 ; 构建：
-;   iscc /DAppVersion=2.8.0 "_local\packaging\installer.iss"
+;   iscc /DAppVersion=2.8.1 "_local\packaging\installer.iss"
 ; 或直接用 Inno Setup Compiler 打开编译。
 ;
 ; 前提：先构建 onedir 产物 dist\ShippingOrderGenerator<版本>\（含 EXE 与 _internal\）。
@@ -9,7 +9,7 @@
 
 #define AppName "发运单生成器"
 #ifndef AppVersion
-  #define AppVersion "2.8.0"          ; 与 version.py 手工同步点（静态测试兜底）
+  #define AppVersion "2.8.1"          ; 与 version.py 手工同步点（静态测试兜底）
 #endif
 #define AppExeName "ShippingOrderGenerator" + AppVersion + ".exe"
 #define SourceDir  "..\..\dist\ShippingOrderGenerator" + AppVersion

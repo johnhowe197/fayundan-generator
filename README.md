@@ -121,8 +121,8 @@ python main.py
 # 安装PyInstaller
 pip install pyinstaller
 
-# 推荐：onedir 打包（产物 dist/ShippingOrderGenerator2.8.1/，含 EXE 与 _internal/）
-pyinstaller "_local/packaging/发运单生成器v2.8.1-onedir.spec"
+# 推荐：onedir 打包（产物 dist/ShippingOrderGenerator2.8.2/，含 EXE 与 _internal/）
+pyinstaller "_local/packaging/发运单生成器v2.8.2-onedir.spec"
 
 # 便携备选：onefile 打包（保留的历史配置）
 pyinstaller "_local/packaging/发运单生成器v2.6.0.spec"
@@ -131,10 +131,10 @@ pyinstaller "_local/packaging/发运单生成器v2.6.0.spec"
 安装包（需 Inno Setup 6.3+，先完成 onedir 打包）：
 
 ```powershell
-iscc /DAppVersion=2.8.1 "_local\packaging\installer.iss"
+iscc /DAppVersion=2.8.2 "_local\packaging\installer.iss"
 ```
 
-产物为 `dist/installer/发运单生成器-2.8.1-setup.exe`。数据目录规则、升级与
+产物为 `dist/installer/发运单生成器-2.8.2-setup.exe`。数据目录规则、升级与
 卸载说明见 [docs/打包发布说明.md](docs/打包发布说明.md)。
 
 ---
@@ -253,11 +253,11 @@ A: 请确保使用UTF-8编码保存文件。系统默认使用UTF-8-BOM编码，
 
 ## 当前版本
 
-**v2.8.1** (2026-12-01)
+**v2.8.2** (2026-12-01)
 
-- 新增「♻️ 套用到相同物料」：按物料号+图号+名称跨组件批量套用发运配置（`Ctrl+Shift+M`）
-- 修复发运主体定义重复代码覆盖固定行、上移/下移与导入模板丢失锁定保护
-- 详细更新日志请查看 [CHANGELOG.md](CHANGELOG.md)
+- 发运主体定义新增「导出 JSON / 导入 JSON」（与 config/entity_definition.json 同构，便于备份/迁移）
+- 修复 CSV 导出导入时 `= + - @` 开头文本被多加单引号的问题
+- v2.8.1 的同物料批量套用与发运主体重复代码修复见 [CHANGELOG.md](CHANGELOG.md)
 
 ---
 

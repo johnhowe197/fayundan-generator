@@ -242,7 +242,7 @@ class PreCommitVerifier:
 
         # 验证打包配置（v2.8.0 onedir + Inno Setup）
         packaging_dir = project_root / '_local' / 'packaging'
-        for spec_name in ('发运单生成器v2.8.1-onedir.spec',
+        for spec_name in ('发运单生成器v2.8.2-onedir.spec',
                           '发运单生成器v2.6.0.spec'):
             spec_path = packaging_dir / spec_name
             try:

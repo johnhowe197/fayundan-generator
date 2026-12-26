@@ -25,7 +25,9 @@ DefaultDirName={autopf}\ShippingOrderGenerator
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 OutputDir=..\..\dist\installer
-OutputBaseFilename=发运单生成器-{#AppVersion}-setup
+; 必须使用纯 ASCII 文件名：GitHub Release 附件会自动剥除中文字符，
+; 且 Windows 代码签名/命令行工具对纯 ASCII 路径兼容性最佳
+OutputBaseFilename=ShippingOrderGenerator-{#AppVersion}-setup
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern

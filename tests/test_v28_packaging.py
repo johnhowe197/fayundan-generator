@@ -383,6 +383,13 @@ check('G7e build_release.ps1 编译前强校验 onedir 根无残留 config 且 _
       '_internal\\config\\entity_definition.json' in build_ps1_src)
 check('G7f main.py 启动时先于业务执行旧配置无损迁移',
       'migrate_legacy_install_data(' in main_src)
+m_out = re.search(r'^OutputBaseFilename\s*=\s*(.+)$', iss_src, re.MULTILINE)
+out_base = m_out.group(1).strip() if m_out else ''
+check('G7g 安装包输出文件名为纯 ASCII（防 GitHub Release 截断中文）',
+      bool(out_base) and out_base.isascii() and 'ShippingOrderGenerator-' in out_base,
+      repr(out_base))
+check('G7h build_release.ps1 安装包文件名与 installer.iss 一致（纯 ASCII）',
+      'ShippingOrderGenerator-${version}-setup.exe' in build_ps1_src)
 
 
 print()

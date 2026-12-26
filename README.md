@@ -138,7 +138,7 @@ pyinstaller "_local/packaging/发运单生成器v2.6.0.spec"
 iscc /DAppVersion=2.8.3 "_local\packaging\installer.iss"
 ```
 
-产物为 `dist/installer/发运单生成器-2.8.3-setup.exe`。数据目录规则、升级与
+产物为 `dist/installer/ShippingOrderGenerator-2.8.3-setup.exe`。数据目录规则、升级与
 卸载说明见 [docs/打包发布说明.md](docs/打包发布说明.md)。
 
 ---

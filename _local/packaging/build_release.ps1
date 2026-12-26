@@ -72,7 +72,7 @@ function Sign-File($path) {
 $dist = Join-Path $root 'dist'
 $onedirDir = Join-Path $dist "ShippingOrderGenerator${version}"
 $onedirExe = Join-Path $onedirDir "ShippingOrderGenerator${version}.exe"
-$setup = Join-Path $dist "installer\发运单生成器-${version}-setup.exe"
+$setup = Join-Path $dist "installer\ShippingOrderGenerator-${version}-setup.exe"
 
 Step "构建 onedir"
 & $Python -m PyInstaller --noconfirm $onedirSpec

@@ -23,13 +23,24 @@ python main.py
 # 安装依赖
 pip install -r requirements.txt
 
-# 打包成EXE（推荐：本地打包配置 _local/packaging/发运单生成器v2.3.spec）
-pyinstaller _local/packaging/发运单生成器v2.3.spec
-# 简单命令行：pyinstaller --name="发运单生成器" --windowed --onefile main.py
+# 打包（推荐 onedir，产物 dist/ShippingOrderGenerator2.8.2/）
+pyinstaller "_local/packaging/发运单生成器v2.8.2-onedir.spec"
+# 便携备选 onefile（保留的历史配置）
+pyinstaller "_local/packaging/发运单生成器v2.6.0.spec"
+
+# 构建安装包（需 Inno Setup 6.3+，先完成 onedir 打包）
+iscc /DAppVersion=2.8.2 "_local\packaging\installer.iss"
 
 # 运行预提交验证
 python pre_commit_verify.py
+
+# 运行全量测试
+python run_tests.py
 ```
+
+> 数据目录：开发环境为项目根；打包后优先 EXE 所在目录，不可写时回退
+> `%APPDATA%\ShippingOrderGenerator`。详见 `docs/打包发布说明.md`。
+> 版本号唯一来源为根目录 `version.py`。
 
 ## 核心架构
 
@@ -52,7 +63,7 @@ python pre_commit_verify.py
 ### 关键算法
 1. **最终数量计算**: 子节点数量 = 自身用量 × 父节点最终数量
 2. **三重聚合**: 按物料号+发运主体+发运方式+备注分组求和
-3. **分组排序**: 01-20→1, 98→2, 90-91→3, 99→4, 00→5
+3. **分组排序**: 01-89→1, 98→2, 90-97→3, 99→4, 00→5, 其他→6（实现见 `core/shipping_sort.py`）
 
 ### 数据流
 ```
@@ -69,10 +80,13 @@ Excel/CSV → BOMParser → TreeBuilder → ShippingCalculator → ShippingExpor
 
 ## 重要文件
 
+- `version.py`: 应用名称与版本号唯一来源
 - `pre_commit_verify.py`: 预提交验证脚本，检查语法、导入、核心功能
+- `run_tests.py`: 全量回归测试统一入口
 - `config/entity_definition.json`: 发运主体代码映射
-- `docs/开发计划.md`: 完整开发计划和技术架构
-- `docs/待办事项.md`: 当前待办事项
+- `docs/打包发布说明.md`: 打包、安装包、数据目录与升级说明
+- `docs/配置保存说明.md`: 配置文件位置与写入机制
+- `docs/待办事项.md`: 当前待办与遗留记录
 
 ## 开发注意事项
 

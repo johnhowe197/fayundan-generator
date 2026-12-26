@@ -41,6 +41,7 @@
 ├── main.py                    # 主程序入口
 ├── version.py                 # 版本唯一来源
 ├── requirements.txt           # 依赖包列表
+├── LICENSE                    # MIT 开源协议
 ├── README.md                  # 项目说明
 ├── CHANGELOG.md               # 更新日志
 │
@@ -62,6 +63,8 @@
 │   ├── tree_builder.py        # 树结构构建器
 │   ├── calculator.py          # 计算引擎
 │   ├── exporter.py            # 导出器
+│   ├── shipping_sort.py       # 统一分组与排序规则
+│   ├── shipping_validation.py # 统一发运配置校验
 │   ├── entity_config.py       # 发运主体配置管理
 │   └── progress_config.py     # 进度文件读写
 │
@@ -78,15 +81,16 @@
 │   └── shipping_presets.json  # 发运预设配置
 │
 ├── assets/                    # 资源文件
-│   └── icon.ico               # 应用图标
+│   ├── app.ico                # 应用图标
+│   └── app.png                # 图标源图
 │
 ├── docs/                      # 文档
-│   ├── 开发计划.md            # 开发计划
+│   ├── 使用说明.md            # 使用说明
 │   ├── 配置保存说明.md        # 配置文件位置与写入机制
-│   └── 使用说明.md            # 使用说明
+│   ├── 打包发布说明.md        # 打包、安装包与升级迁移说明
+│   └── 待办事项.md            # 待办与遗留记录
 │
-└── output/                    # 输出目录
-    └── 发运单.xlsx            # 生成的发运单
+└── tests/                     # 自动化回归测试套件
 ```
 
 ---
@@ -102,8 +106,8 @@
 
 ```bash
 # 克隆项目
-git clone <repository_url>
-cd 发运单生成器
+git clone https://github.com/johnhowe197/fayundan-generator.git
+cd fayundan-generator
 
 # 安装依赖
 pip install -r requirements.txt
@@ -141,7 +145,7 @@ iscc /DAppVersion=2.8.2 "_local\packaging\installer.iss"
 
 ## 使用说明
 
-> 本文为 Markdown 版说明；带目录的完整版见 [使用说明.html](使用说明.html)。
+> 详细操作指南、快捷键速查与常见问题见 [docs/使用说明.md](docs/使用说明.md)。
 
 ### 1. 导入BOM数据
 
@@ -201,31 +205,20 @@ iscc /DAppVersion=2.8.2 "_local\packaging\installer.iss"
 
 ```
 分组排序：
-  - 01-20：1（物理分组）
+  - 01-89：1（物理分组）
   - 98：2（打捆发运）
-  - 90-91：3（增供/液压）
+  - 90-97：3（增供/液压等）
   - 99：4（整合装箱）
   - 00：5（特殊）
+  - 其他未定义：6
 
 组内排序：
   - B：1（打捆）
   - A：2（散装）
   - C：3（装箱）
   - D：4（特殊）
+  - 同方式下有备注排在无备注前，再按物料号升序
 ```
-
----
-
-## 开发计划
-
-详见 [开发计划.md](docs/开发计划.md)
-
-### 开发阶段
-
-1. **阶段一**（第1周）：基础框架搭建
-2. **阶段二**（第2-3周）：核心功能开发
-3. **阶段三**（第4周）：导出和优化
-4. **阶段四**（第5周）：打包发布
 
 ---
 
@@ -247,7 +240,7 @@ A: 请确保使用UTF-8编码保存文件。系统默认使用UTF-8-BOM编码，
 
 ## 许可证
 
-本项目仅供内部使用。
+本项目基于 [MIT License](LICENSE) 开源。
 
 ---
 

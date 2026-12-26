@@ -1,5 +1,21 @@
 # 更新日志
 
+## v2.8.3 (2026-12-26)
+
+安装/启动稳定性加固、用户配置防覆盖保护、发运预设无损合并升级与 MIT 开源发布。
+
+### 新增
+- **发运预设无损合并升级**：支持按出厂 `builtin_version` 版本门控在升级后首次启动自动无损合入新版新增预设与缺失代码，同名同代码冲突时严格保留用户本地修改；「发运主体定义」对话框新增「同步内置预设」「导出预设包」「导入预设包（合并）」，支持安全合并 / 冲突另存官方副本 / 显式覆盖三种方式。
+- **安装版数据目录隔离与无损迁移**：安装器写入 `installed.flag` 并支持无管理员权限按用户安装（`PrivilegesRequiredOverridesAllowed=dialog`）；安装版统一将数据（`config/`、`progress/`、`app.lock`、`error.log`）落于 `%APPDATA%\ShippingOrderGenerator`，杜绝管理员/普通用户数据分裂；首次启动优先以只读方式无损迁移旧安装目录遗留的用户配置与进度（绝不覆盖已有文件）。
+- **开源协议**：新增根目录 `LICENSE`（MIT License），并归档清理历史过时文档与旧打包配置。
+
+### 修复
+- **安装包防覆盖加固**：修复 `build_release.ps1` 清理运行期残留路径错误，构建安装包前清理并强校验 onedir 根级不含 `config/`、`progress/`、`error.log`、`app.lock`，确保覆盖升级绝不覆盖用户已修改的发运配置。
+- **半可写目录与启动错误兜底**：写探测同步校验已存在的 `config/`、`progress/` 子目录，并增加 `%LOCALAPPDATA%` 持久化兜底与 Win32 `MessageBoxW` 异常弹窗，避免无控制台静默闪退。
+
+### 测试
+- 新增 `test_v29_preset_merge_upgrade.py`（27 项），`test_v28_packaging.py` 扩展至 58 项；`run_tests.py` 24 个脚本全通过，`pre_commit_verify.py` 98 项全通过；并在隔离沙箱中完成 5 场景 28 项真实安装/覆盖升级/无损迁移/卸载端到端验证。
+
 ## v2.8.2 (2026-12-01)
 
 发运主体新增 JSON 导入导出 + CSV 导出导入边界修复。

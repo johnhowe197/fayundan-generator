@@ -183,7 +183,7 @@ from version import APP_VERSION, APP_NAME
 
 spec_dir = ROOT / '_local' / 'packaging'
 onefile_spec = spec_dir / '发运单生成器v2.6.0.spec'
-onedir_spec = spec_dir / '发运单生成器v2.8.2-onedir.spec'
+onedir_spec = spec_dir / '发运单生成器v2.8.3-onedir.spec'
 
 for spec_path in (onefile_spec, onedir_spec):
     try:
@@ -241,14 +241,14 @@ check('E9 iss 源目录与 onedir 产物名一致',
 print()
 print("== F. 版本唯一来源一致性 ==")
 
-check('F1 version.py 版本为 2.8.2', APP_VERSION == '2.8.2', APP_VERSION)
+check('F1 version.py 版本为 2.8.3', APP_VERSION == '2.8.3', APP_VERSION)
 check('F2 version.py 应用名', APP_NAME == '发运单生成器', APP_NAME)
 check('F3 main.py 使用 APP_VERSION',
       'app.setApplicationVersion(APP_VERSION)' in main_src)
 changelog_src = (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8')
-check('F4 CHANGELOG 含 v2.8.2 条目', '## v2.8.2' in changelog_src)
+check('F4 CHANGELOG 含 v2.8.3 条目', '## v2.8.3' in changelog_src)
 readme_src = (ROOT / 'README.md').read_text(encoding='utf-8')
-check('F5 README 当前版本为 2.8.2', 'v2.8.2' in readme_src)
+check('F5 README 当前版本为 2.8.3', 'v2.8.3' in readme_src)
 
 
 # ==================== G. 安装版数据隔离、防脑裂与防覆盖 ====================

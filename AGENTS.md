@@ -23,13 +23,13 @@ python main.py
 # 安装依赖
 pip install -r requirements.txt
 
-# 打包（推荐 onedir，产物 dist/ShippingOrderGenerator2.8.2/）
-pyinstaller "_local/packaging/发运单生成器v2.8.2-onedir.spec"
+# 打包（推荐 onedir，产物 dist/ShippingOrderGenerator2.8.3/）
+pyinstaller "_local/packaging/发运单生成器v2.8.3-onedir.spec"
 # 便携备选 onefile（保留的历史配置）
 pyinstaller "_local/packaging/发运单生成器v2.6.0.spec"
 
 # 构建安装包（需 Inno Setup 6.3+，先完成 onedir 打包）
-iscc /DAppVersion=2.8.2 "_local\packaging\installer.iss"
+iscc /DAppVersion=2.8.3 "_local\packaging\installer.iss"
 
 # 运行预提交验证
 python pre_commit_verify.py

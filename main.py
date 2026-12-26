@@ -37,12 +37,33 @@ except Exception as e:
 app_dir = Path(__file__).parent
 sys.path.insert(0, str(app_dir))
 
-# 可写数据目录统一由 helpers 决定：开发环境为脚本所在目录；打包后优先
-# EXE 所在目录，不可写时回退 %APPDATA%\ShippingOrderGenerator（见 docs/打包发布说明.md）
-from utils.helpers import get_log_file, get_writable_app_dir
+# 可写数据目录统一由 helpers 决定：开发环境为脚本所在目录；安装版统一落
+# %APPDATA%\ShippingOrderGenerator（不写 Program Files），便携版可写 EXE 目录
+# （见 docs/打包发布说明.md）
+from utils.helpers import (
+    get_log_file,
+    get_writable_app_dir,
+    is_frozen,
+    migrate_legacy_install_data,
+)
 from version import APP_VERSION
 
 app_data_dir = get_writable_app_dir()
+_migrated_legacy_files = []
+_preset_merge_report = None
+if is_frozen():
+    # 在任何 EntityConfigManager 播种出厂默认前，无损迁移旧安装目录遗留的用户配置/进度
+    # （仅复制目标不存在的文件，绝不覆盖用户已在当前数据目录修改过的配置）
+    _migrated_legacy_files = migrate_legacy_install_data(
+        Path(sys.executable).parent, app_data_dir)
+    # 升级到新版本后，按 builtin_version 自动将新出厂预设无损合入用户预设库
+    # （仅新增预设和补齐缺失代码，绝不覆盖用户已修改的发运主体名称）
+    try:
+        from core.entity_config import EntityConfigManager
+        _preset_merge_report = EntityConfigManager().merge_builtin_presets(
+            mode='safe', force=False)
+    except Exception:
+        _preset_merge_report = None
 
 # 单实例锁文件名：固定放在可写数据目录下，绝不使用 PyInstaller 的
 # _MEIxxxx 临时解压目录（onefile 每次启动解压路径都不同，无法跨实例互斥）
@@ -168,8 +189,42 @@ if _stdout_wrap_error is not None:
     logging.debug(f'控制台输出编码包装失败（不影响主流程）: {_stdout_wrap_error}')
 
 logging.info(f'数据目录: {app_data_dir}')
+if _migrated_legacy_files:
+    logging.info(f'已从旧安装目录无损迁移 {len(_migrated_legacy_files)} 个文件: {_migrated_legacy_files}')
+if _preset_merge_report and not _preset_merge_report.get('skipped'):
+    if _preset_merge_report.get('changed'):
+        logging.info(
+            '内置预设已无损合并（v%s）：新增预设=%s，补齐代码=%s，保留本地冲突=%d 项',
+            _preset_merge_report.get('builtin_version', ''),
+            _preset_merge_report.get('added_presets', []),
+            _preset_merge_report.get('updated_presets', {}),
+            len(_preset_merge_report.get('conflicts', [])),
+        )
+    elif _preset_merge_report.get('conflicts'):
+        logging.info(
+            '内置预设（v%s）检测到 %d 项名称差异，已全部保留本地修改',
+            _preset_merge_report.get('builtin_version', ''),
+            len(_preset_merge_report.get('conflicts', [])),
+        )
 if getattr(sys, 'frozen', False) and app_data_dir != Path(sys.executable).parent:
-    logging.warning(f'EXE 所在目录不可写，用户数据改存: {app_data_dir}')
+    logging.info(f'安装目录与用户数据目录分离，当前数据目录: {app_data_dir}')
+
+
+def _show_fatal_startup_error(title: str, text: str) -> None:
+    """windowed 打包下启动失败时的多层弹窗兜底，避免静默闪退。"""
+    try:
+        from PyQt5.QtWidgets import QApplication, QMessageBox
+        _app = QApplication.instance() or QApplication(sys.argv)
+        QMessageBox.critical(None, title, text)
+        return
+    except Exception:
+        pass
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(0, text, title, 0x10)
+    except Exception:
+        if sys.stderr is not None:
+            print(f'{title}: {text}', file=sys.stderr)
 
 
 def main():
@@ -263,17 +318,13 @@ def main():
         print(f"错误信息: {str(e)}")
         print("=" * 60)
 
-        # 尝试显示错误对话框
-        try:
-            from PyQt5.QtWidgets import QApplication, QMessageBox
-            app = QApplication(sys.argv)
-            QMessageBox.critical(
-                None,
-                "启动失败",
-                f"程序启动失败:\n\n{type(e).__name__}: {str(e)}"
-            )
-        except Exception:
-            logging.debug('启动失败弹窗显示失败', exc_info=True)
+        # 尝试显示错误对话框（Qt 失败时退回 Windows 原生弹窗，避免无控制台静默闪退）
+        _show_fatal_startup_error(
+            "启动失败",
+            f"程序启动失败:\n\n{type(e).__name__}: {str(e)}\n\n"
+            f"数据目录：{app_data_dir}\n"
+            "可检查权限或通过环境变量 SOG_DATA_DIR 指定可写数据目录。"
+        )
 
         raise
 

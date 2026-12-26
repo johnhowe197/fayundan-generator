@@ -41,19 +41,22 @@ def get_bundle_dir() -> Path:
 
 # APPDATA 下的应用目录名（ASCII，避免第三方工具处理中文路径时出错；界面仍显示中文名）
 APP_DIR_NAME = 'ShippingOrderGenerator'
+# 数据目录覆盖环境变量（企业统一管控或排障时可显式指定）
+DATA_DIR_ENV_VAR = 'SOG_DATA_DIR'
+# 显式便携模式标记（EXE 同目录放此文件即优先使用 EXE 目录存数据）
+PORTABLE_FLAG_NAME = 'portable.flag'
+# 安装版标记（Inno Setup 安装器写入，或存在 unins000.exe 时同样识别为安装版）
+INSTALLED_FLAG_NAME = 'installed.flag'
+# 旧安装目录数据迁移完成标记（写在可写数据目录内，避免重复扫描）
+LEGACY_MIGRATED_MARKER = '.legacy_migrated'
 # 写探测使用的文件名前缀（实际文件名由 mkstemp 唯一生成，避免覆盖用户同名文件）
 _PROBE_FILE_PREFIX = '.shipping_write_probe_'
 # 可写目录在进程内的缓存，避免每次调用都写盘探测
 _resolved_app_dir: Optional[Path] = None
 
 
-def _probe_writable_dir(path: Path) -> bool:
-    """真实写入探测：建目录 + 用 mkstemp 写/删探针文件
-
-    目录路径被同名文件占用时 mkdir 抛 FileExistsError（OSError 子类），
-    返回 False，可被测试稳定复现“不可写”。
-    探针文件名由 mkstemp 唯一生成，不会覆盖或删除用户同名文件。
-    """
+def _probe_single_dir(path: Path) -> bool:
+    """对单个目录做真实写入探测：建目录 + 用 mkstemp 写/删探针文件"""
     probe_path = None
     try:
         path.mkdir(parents=True, exist_ok=True)
@@ -70,10 +73,54 @@ def _probe_writable_dir(path: Path) -> bool:
                 pass
 
 
+def _probe_writable_dir(path: Path) -> bool:
+    """真实写入探测：校验根目录以及已存在的运行期子目录均真正可写
+
+    目录路径被同名文件占用时 mkdir 抛 FileExistsError（OSError 子类），
+    返回 False，可被测试稳定复现“不可写”。
+    若根目录下已存在 config/progress 子目录（例如管理员曾运行过创建了只读子目录），
+    一并探测这些已存在子目录是否可写，避免“根目录可写但 config 只读”的半可写误判。
+    """
+    if not _probe_single_dir(path):
+        return False
+    for sub_name in ('config', 'progress'):
+        sub = path / sub_name
+        if sub.exists():
+            if not sub.is_dir() or not _probe_single_dir(sub):
+                return False
+    return True
+
+
+def _is_installed_layout(exe_dir: Path) -> bool:
+    """判断 EXE 所在目录是否为安装版布局（安装器标记或 Inno 卸载程序存在）"""
+    try:
+        return (
+            (exe_dir / INSTALLED_FLAG_NAME).exists()
+            or (exe_dir / 'unins000.exe').exists()
+        )
+    except OSError:
+        return False
+
+
+def _is_portable_layout(exe_dir: Path) -> bool:
+    """判断 EXE 所在目录是否显式声明便携模式"""
+    try:
+        return (exe_dir / PORTABLE_FLAG_NAME).exists()
+    except OSError:
+        return False
+
+
 def _appdata_app_dir() -> Path:
     """获取 APPDATA 下的应用数据目录（环境变量缺失时回退默认位置）"""
     base = os.environ.get('APPDATA')
     root = Path(base) if base else Path.home() / 'AppData' / 'Roaming'
+    return root / APP_DIR_NAME
+
+
+def _localappdata_app_dir() -> Path:
+    """获取 LOCALAPPDATA 下的应用数据目录（作为 APPDATA 不可写时的持久化兜底）"""
+    base = os.environ.get('LOCALAPPDATA')
+    root = Path(base) if base else Path.home() / 'AppData' / 'Local'
     return root / APP_DIR_NAME
 
 
@@ -85,12 +132,42 @@ def _temp_app_dir() -> Path:
 def _resolve_writable_app_dir(
         exe_dir: Path,
         appdata_dir: Path,
-        probe: Callable[[Path], bool] = _probe_writable_dir) -> Path:
-    """纯函数：按优先级选择可写目录，不做缓存，便于测试注入"""
-    if probe(exe_dir):
-        return exe_dir
-    if probe(appdata_dir):
-        return appdata_dir
+        probe: Callable[[Path], bool] = _probe_writable_dir,
+        localappdata_dir: Optional[Path] = None,
+        env_dir: Optional[Path] = None,
+        is_installed: Optional[bool] = None,
+        is_portable: Optional[bool] = None) -> Path:
+    """纯函数：按优先级选择可写目录，不做缓存，便于测试注入
+
+    优先级：
+    1. env_dir（显式环境变量 SOG_DATA_DIR，且可写）
+    2. 显式便携模式（portable.flag 存在）→ 优先 exe_dir，不可写回退 appdata_dir
+    3. 安装版（installed.flag 或 unins000.exe 存在）→ 统一优先 appdata_dir
+       （无论管理员还是普通用户都不写安装目录，避免数据分裂与升级风险）
+    4. 历史绿色便携包（无标记）→ 沿用优先 exe_dir，不可写回退 appdata_dir
+    5. 兜底：localappdata_dir → temp_dir
+    """
+    if env_dir is not None and probe(env_dir):
+        return env_dir
+
+    portable = _is_portable_layout(exe_dir) if is_portable is None else is_portable
+    installed = _is_installed_layout(exe_dir) if is_installed is None else is_installed
+
+    if portable:
+        candidates = [exe_dir, appdata_dir]
+    elif installed:
+        # 安装版绝不因管理员权限而写回 Program Files，彻底杜绝管理员/普通用户脑裂
+        candidates = [appdata_dir]
+    else:
+        candidates = [exe_dir, appdata_dir]
+
+    if localappdata_dir is not None and localappdata_dir not in candidates:
+        candidates.append(localappdata_dir)
+
+    for candidate in candidates:
+        if probe(candidate):
+            return candidate
+
     # 最后兜底：临时目录。仅保证能启动，日志/配置重启后可能丢失
     temp_dir = _temp_app_dir()
     probe(temp_dir)
@@ -101,10 +178,14 @@ def get_writable_app_dir() -> Path:
     """
     获取可写的应用数据目录
 
-    开发环境下为项目根目录；打包环境下优先 EXE 所在目录（便携形态），
-    不可写时回退到 %APPDATA%\\ShippingOrderGenerator，仍不可写则退到
-    临时目录（仅保证能启动）。所有需要持久化的用户数据都应写入此目录，
-    切勿写入 get_bundle_dir()（打包后为只读资源目录）。
+    开发环境下为项目根目录；打包环境下：
+    - 若设置了 SOG_DATA_DIR 环境变量且可写，优先使用；
+    - 显式便携模式（EXE 同目录含 portable.flag）优先 EXE 目录；
+    - 安装版（含 installed.flag 或 unins000.exe）一律使用
+      %APPDATA%\\ShippingOrderGenerator，避免管理员与普通用户数据目录分裂，
+      也保证覆盖升级/卸载不会触碰用户配置；
+    - 历史未标记绿色包优先可写 EXE 目录，不可写时回退 %APPDATA%；
+    - 仍不可写则依次回退 %LOCALAPPDATA% 与临时目录（仅保证能启动）。
 
     Returns:
         可写应用数据根目录
@@ -115,16 +196,101 @@ def get_writable_app_dir() -> Path:
     if is_frozen():
         exe_dir = Path(sys.executable).parent
         appdata_dir = _appdata_app_dir()
-        _resolved_app_dir = _resolve_writable_app_dir(exe_dir, appdata_dir)
+        localappdata_dir = _localappdata_app_dir()
+        raw_env = os.environ.get(DATA_DIR_ENV_VAR, '').strip()
+        env_dir = Path(raw_env) if raw_env else None
+        _resolved_app_dir = _resolve_writable_app_dir(
+            exe_dir,
+            appdata_dir,
+            localappdata_dir=localappdata_dir,
+            env_dir=env_dir,
+        )
         if _resolved_app_dir == _temp_app_dir():
             logging.error(
-                'EXE 目录与 APPDATA 均不可写，已回退临时目录（数据可能丢失）：%s',
+                '数据目录均不可写，已回退临时目录（数据可能丢失）：%s',
                 _resolved_app_dir)
-        elif _resolved_app_dir == appdata_dir:
-            logging.warning('EXE 目录不可写，已回退 APPDATA：%s', _resolved_app_dir)
+        elif env_dir is not None and _resolved_app_dir != env_dir:
+            logging.warning(
+                '环境变量 %s=%s 不可写，已改用：%s',
+                DATA_DIR_ENV_VAR, env_dir, _resolved_app_dir)
+        elif _resolved_app_dir != exe_dir:
+            logging.info('用户数据目录：%s', _resolved_app_dir)
     else:
         _resolved_app_dir = Path(__file__).parent.parent
     return _resolved_app_dir
+
+
+def migrate_legacy_install_data(exe_dir: Path, data_dir: Path) -> list:
+    """无损迁移旧安装目录遗留的用户配置与进度到当前可写数据目录
+
+    仅当 exe_dir != data_dir 且尚未迁移时执行。
+    原则：
+    - 仅以只读方式读取 exe_dir/config/*.json 与 exe_dir/progress/*.xlsx
+      （不触碰 _internal/config，也不修改只读的 Program Files 目录，普通权限可用）；
+    - 目标文件已存在时严格跳过，绝不覆盖用户已在当前数据目录修改过的配置或进度；
+    - 必须在 EntityConfigManager 播种出厂默认配置之前调用，以便旧配置优先保留。
+
+    Returns:
+        本次成功复制的相对路径列表（如 ['config/entity_definition.json']）
+    """
+    copied = []
+    try:
+        if exe_dir.resolve() == data_dir.resolve():
+            return copied
+    except OSError:
+        if exe_dir == data_dir:
+            return copied
+
+    marker = data_dir / LEGACY_MIGRATED_MARKER
+    if marker.exists():
+        return copied
+
+    legacy_config = exe_dir / 'config'
+    legacy_progress = exe_dir / 'progress'
+    has_legacy = False
+
+    targets = [
+        (legacy_config, data_dir / 'config', '*.json'),
+        (legacy_progress, data_dir / 'progress', '*.xlsx'),
+    ]
+    for src_dir, dst_dir, pattern in targets:
+        try:
+            if not src_dir.is_dir():
+                continue
+            files = sorted(src_dir.glob(pattern))
+        except OSError:
+            continue
+        if not files:
+            continue
+        has_legacy = True
+        try:
+            dst_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            logging.warning('旧数据迁移跳过（无法创建目标目录 %s）：%s', dst_dir, e)
+            continue
+        for src_file in files:
+            if not src_file.is_file():
+                continue
+            dst_file = dst_dir / src_file.name
+            if dst_file.exists():
+                # 绝不覆盖目标目录中已有的用户文件
+                continue
+            try:
+                shutil.copy2(src_file, dst_file)
+                copied.append(f'{src_dir.name}/{src_file.name}')
+            except OSError as e:
+                logging.warning('旧数据迁移跳过 %s：%s', src_file, e)
+
+    if has_legacy:
+        try:
+            data_dir.mkdir(parents=True, exist_ok=True)
+            marker.write_text(
+                f'migrated_from={exe_dir}\ncopied={len(copied)}\n',
+                encoding='utf-8',
+            )
+        except OSError:
+            pass
+    return copied
 
 
 def reset_writable_app_dir_cache() -> None:

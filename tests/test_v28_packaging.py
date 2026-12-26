@@ -251,6 +251,140 @@ readme_src = (ROOT / 'README.md').read_text(encoding='utf-8')
 check('F5 README 当前版本为 2.8.2', 'v2.8.2' in readme_src)
 
 
+# ==================== G. 安装版数据隔离、防脑裂与防覆盖 ====================
+print()
+print("== G. 安装版数据隔离、无损迁移与防覆盖 ==")
+
+# G1: 安装版（存在 installed.flag 或 unins000.exe）即使 EXE 目录可写，
+#     也强制走 APPDATA，避免管理员/普通用户数据目录分裂
+for marker_name in (helpers.INSTALLED_FLAG_NAME, 'unins000.exe'):
+    with tempfile.TemporaryDirectory() as td:
+        exe_dir = Path(td) / 'program_files'
+        exe_dir.mkdir()
+        (exe_dir / marker_name).write_text('1', encoding='utf-8')
+        appdata = Path(td) / 'roaming' / helpers.APP_DIR_NAME
+        got = helpers._resolve_writable_app_dir(exe_dir, appdata)
+        check(f'G1 安装态({marker_name})即使目录可写仍走 APPDATA',
+              got == appdata and appdata.is_dir(), str(got))
+
+# G2: 显式 portable.flag 优先 EXE 目录（覆盖 installed.flag）
+with tempfile.TemporaryDirectory() as td:
+    exe_dir = Path(td) / 'portable_app'
+    exe_dir.mkdir()
+    (exe_dir / helpers.INSTALLED_FLAG_NAME).write_text('1', encoding='utf-8')
+    (exe_dir / helpers.PORTABLE_FLAG_NAME).write_text('1', encoding='utf-8')
+    appdata = Path(td) / 'roaming' / helpers.APP_DIR_NAME
+    got = helpers._resolve_writable_app_dir(exe_dir, appdata)
+    check('G2 portable.flag 优先使用 EXE 目录', got == exe_dir, str(got))
+
+# G3: SOG_DATA_DIR 环境变量显式覆盖（可写优先，不可写安全回退）
+with tempfile.TemporaryDirectory() as td:
+    exe_dir = Path(td) / 'app'
+    exe_dir.mkdir()
+    appdata = Path(td) / 'roaming' / helpers.APP_DIR_NAME
+    custom = Path(td) / 'custom_data'
+    got = helpers._resolve_writable_app_dir(exe_dir, appdata, env_dir=custom)
+    check('G3a env_dir 可写时优先使用', got == custom and custom.is_dir(), str(got))
+    blocked_env = Path(td) / 'blocked_env'
+    blocked_env.write_text('x', encoding='utf-8')
+    got2 = helpers._resolve_writable_app_dir(
+        exe_dir, appdata, env_dir=blocked_env, is_installed=True)
+    check('G3b env_dir 不可写时回退 APPDATA', got2 == appdata, str(got2))
+
+# G4: 半可写目录防护：EXE 根目录可写，但已存在的 config 不可写 -> 回退 APPDATA
+with tempfile.TemporaryDirectory() as td:
+    exe_dir = Path(td) / 'semi_writable'
+    exe_dir.mkdir()
+    (exe_dir / 'config').write_text('not-a-dir', encoding='utf-8')
+    appdata = Path(td) / 'roaming' / helpers.APP_DIR_NAME
+    got = helpers._resolve_writable_app_dir(exe_dir, appdata)
+    check('G4 半可写目录（config 不可写）自动回退 APPDATA',
+          got == appdata, str(got))
+
+# G5: APPDATA 不可写时优先回退 LOCALAPPDATA（而非直接掉到临时目录）
+with tempfile.TemporaryDirectory() as td:
+    exe_dir = Path(td) / 'app'
+    exe_dir.mkdir()
+    (exe_dir / helpers.INSTALLED_FLAG_NAME).write_text('1', encoding='utf-8')
+    blocked_appdata = Path(td) / 'blocked_roaming'
+    blocked_appdata.write_text('x', encoding='utf-8')
+    localappdata = Path(td) / 'local' / helpers.APP_DIR_NAME
+    got = helpers._resolve_writable_app_dir(
+        exe_dir, blocked_appdata, localappdata_dir=localappdata)
+    check('G5 APPDATA 不可写时回退 LOCALAPPDATA',
+          got == localappdata and localappdata.is_dir(), str(got))
+
+# G6: 旧安装目录配置/进度无损迁移（目标为空则迁移，目标已存在绝不覆盖）
+with tempfile.TemporaryDirectory() as td:
+    exe_dir = Path(td) / 'old_install'
+    (exe_dir / 'config').mkdir(parents=True)
+    (exe_dir / 'progress').mkdir(parents=True)
+    (exe_dir / '_internal' / 'config').mkdir(parents=True)
+    (exe_dir / 'config' / 'entity_definition.json').write_text(
+        '[["01", "用户旧机头", ""]]', encoding='utf-8')
+    (exe_dir / 'config' / 'shipping_presets.json').write_text(
+        '{"presets": {"旧预设": {}}, "current_preset": "旧预设"}', encoding='utf-8')
+    (exe_dir / 'progress' / 'demo_工作进度.xlsx').write_bytes(b'old-xlsx')
+    (exe_dir / '_internal' / 'config' / 'entity_definition.json').write_text(
+        '[["01", "出厂机头", ""]]', encoding='utf-8')
+
+    # G6a: 目标已有新改过的 entity_definition.json，缺失 shipping_presets.json
+    data_dir = Path(td) / 'appdata'
+    (data_dir / 'config').mkdir(parents=True)
+    (data_dir / 'config' / 'entity_definition.json').write_text(
+        '[["01", "用户最新机头", ""]]', encoding='utf-8')
+
+    copied = helpers.migrate_legacy_install_data(exe_dir, data_dir)
+    check('G6a 不覆盖目标已有用户配置',
+          (data_dir / 'config' / 'entity_definition.json').read_text(encoding='utf-8')
+          == '[["01", "用户最新机头", ""]]')
+    check('G6b 迁移目标缺失的预设与进度文件',
+          'config/shipping_presets.json' in copied
+          and 'progress/demo_工作进度.xlsx' in copied
+          and (data_dir / 'progress' / 'demo_工作进度.xlsx').read_bytes() == b'old-xlsx',
+          str(copied))
+    check('G6c 写入迁移完成标记，二次执行幂等不重复复制',
+          (data_dir / helpers.LEGACY_MIGRATED_MARKER).exists()
+          and helpers.migrate_legacy_install_data(exe_dir, data_dir) == [])
+
+# G6d: 目标全新空目录时，迁移旧配置后再播种，旧配置优先于出厂默认配置
+with tempfile.TemporaryDirectory() as td:
+    exe_dir = Path(td) / 'old_install'
+    (exe_dir / 'config').mkdir(parents=True)
+    (exe_dir / '_internal' / 'config').mkdir(parents=True)
+    (exe_dir / 'config' / 'entity_definition.json').write_text(
+        '[["01", "用户保留配置", ""]]', encoding='utf-8')
+    (exe_dir / '_internal' / 'config' / 'entity_definition.json').write_text(
+        '[["01", "出厂默认", ""]]', encoding='utf-8')
+    data_dir = Path(td) / 'fresh_appdata'
+    helpers.migrate_legacy_install_data(exe_dir, data_dir)
+    helpers.seed_file_from_bundle(
+        exe_dir / '_internal' / 'config' / 'entity_definition.json',
+        data_dir / 'config' / 'entity_definition.json',
+    )
+    check('G6d 旧配置迁移优先于出厂默认播种且不被覆盖',
+          (data_dir / 'config' / 'entity_definition.json').read_text(encoding='utf-8')
+          == '[["01", "用户保留配置", ""]]')
+
+# G7: 安装器与一键打包脚本防覆盖静态校验
+check('G7a installer.iss 支持无管理员按用户安装选项',
+      'PrivilegesRequiredOverridesAllowed=dialog' in iss_src)
+check('G7b installer.iss 写入 installed.flag 并在卸载时仅清理该标记',
+      'installed.flag' in iss_src and 'CurStepChanged' in iss_src)
+check('G7c installer.iss 排除 app.lock 与 error.log',
+      'error.log,app.lock' in iss_src)
+
+build_ps1_src = (spec_dir / 'build_release.ps1').read_text(encoding='utf-8')
+check('G7d build_release.ps1 清理 onedir 根级运行期 config/progress/lock',
+      "Join-Path $onedirDir 'config'" in build_ps1_src
+      and "Join-Path $onedirDir 'progress'" in build_ps1_src
+      and "Join-Path $onedirDir 'app.lock'" in build_ps1_src)
+check('G7e build_release.ps1 编译前强校验 onedir 根无残留 config 且 _internal/config 存在',
+      '_internal\\config\\entity_definition.json' in build_ps1_src)
+check('G7f main.py 启动时先于业务执行旧配置无损迁移',
+      'migrate_legacy_install_data(' in main_src)
+
+
 print()
 print(f"总计: {passed + failed} 项, 通过 {passed}, 失败 {failed}")
 sys.exit(0 if failed == 0 else 1)

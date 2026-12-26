@@ -105,7 +105,7 @@ class EntityMixin:
         """显示发运主体定义对话框"""
         dialog = QDialog(self)
         dialog.setWindowTitle('发运主体定义')
-        dialog.setFixedSize(650, 600)
+        dialog.setFixedSize(700, 640)
 
         layout = QVBoxLayout()
 
@@ -173,6 +173,25 @@ class EntityMixin:
 
         preset_row2.addStretch()
         preset_layout.addLayout(preset_row2)
+
+        preset_row3 = QHBoxLayout()
+        btn_sync_builtin = QPushButton('同步内置预设')
+        btn_sync_builtin.setToolTip('与安装包内置的新版预设无损合并（保留本地修改，冲突可另存副本）')
+        btn_sync_builtin.clicked.connect(lambda: self._sync_builtin_presets(preset_combo, table))
+        preset_row3.addWidget(btn_sync_builtin)
+
+        btn_export_presets = QPushButton('导出预设包')
+        btn_export_presets.setToolTip('导出全部发运预设为 JSON 包，便于备份或发给同事共享')
+        btn_export_presets.clicked.connect(lambda: self._export_presets_bundle())
+        preset_row3.addWidget(btn_export_presets)
+
+        btn_import_presets = QPushButton('导入预设包（合并）')
+        btn_import_presets.setToolTip('导入外部预设包并无损合并（不覆盖已修改项，冲突可选保留/副本/覆盖）')
+        btn_import_presets.clicked.connect(lambda: self._import_presets_bundle(preset_combo, table))
+        preset_row3.addWidget(btn_import_presets)
+
+        preset_row3.addStretch()
+        preset_layout.addLayout(preset_row3)
 
         preset_group.setLayout(preset_layout)
         layout.addWidget(preset_group)
@@ -588,6 +607,178 @@ class EntityMixin:
                 f'后续新建节点将默认使用此预设的发运主体定义。')
         else:
             QMessageBox.critical(self, '错误', '设置失败！')
+
+    @staticmethod
+    def _format_merge_report(report: dict) -> str:
+        """将预设合并报告格式化为可读的中文摘要"""
+        lines = []
+        added = report.get('added_presets') or []
+        updated = report.get('updated_presets') or {}
+        copied = report.get('copied_presets') or {}
+        overwritten = report.get('overwritten_presets') or []
+        conflicts = report.get('conflicts') or []
+
+        if added:
+            lines.append(f'• 新增预设（{len(added)} 套）：{"、".join(added)}')
+        if updated:
+            parts = [f'{k}（+{len(v)}项）' for k, v in updated.items()]
+            lines.append(f'• 补齐缺失代码：{"、".join(parts)}')
+        if copied:
+            parts = [f'{k} → {v}' for k, v in copied.items()]
+            lines.append(f'• 冲突预设另存副本：{"、".join(parts)}')
+        if overwritten:
+            lines.append(f'• 已覆盖同名预设：{"、".join(overwritten)}')
+        if conflicts and not overwritten:
+            lines.append(f'• 检测到 {len(conflicts)} 项名称与本地不同（已保留你的本地修改）')
+        if not lines:
+            lines.append('• 本地预设已是最新，无需变更。')
+        return '\n'.join(lines)
+
+    def _refresh_preset_combo_and_table(self, entity_mgr, preset_combo, table):
+        """合并完成后刷新下拉框与当前表格显示（保持当前选中预设）"""
+        selected = preset_combo.currentText()
+        names = entity_mgr.get_preset_names()
+        preset_combo.blockSignals(True)
+        preset_combo.clear()
+        preset_combo.addItems(names)
+        target = selected if selected in names else entity_mgr.get_current_preset_name()
+        if target in names:
+            preset_combo.setCurrentText(target)
+        preset_combo.blockSignals(False)
+        if preset_combo.currentText():
+            self._load_preset_to_table(preset_combo.currentText(), table)
+
+    def _choose_preset_merge_mode(self, title: str, preview_report: dict, allow_overwrite: bool = False):
+        """当存在名称冲突时弹出清晰选择，返回合并模式或 None（取消）"""
+        conflicts = preview_report.get('conflicts') or []
+        if not conflicts:
+            return 'safe'
+
+        samples = '\n'.join(
+            f"  - [{c['preset']}] 代码 {c['code']}：本地「{c['local_name']}」 vs 新版「{c['incoming_name']}」"
+            for c in conflicts[:6]
+        )
+        if len(conflicts) > 6:
+            samples += f'\n  … 等共 {len(conflicts)} 项差异'
+
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Question)
+        box.setWindowTitle(title)
+        box.setText(
+            f'检测到 {len(conflicts)} 项发运主体名称与本地修改不同：\n\n'
+            f'{samples}\n\n'
+            '请选择合并方式（推荐“安全合并”，不会覆盖你改过的配置）：'
+        )
+        btn_safe = box.addButton('安全合并（保留本地）', QMessageBox.AcceptRole)
+        btn_copy = box.addButton('冲突另存为副本', QMessageBox.ActionRole)
+        btn_over = box.addButton('覆盖同名预设', QMessageBox.DestructiveRole) if allow_overwrite else None
+        btn_cancel = box.addButton('取消', QMessageBox.RejectRole)
+        box.setDefaultButton(btn_safe)
+        box.setEscapeButton(btn_cancel)
+        box.exec_()
+
+        clicked = box.clickedButton()
+        if clicked == btn_safe:
+            return 'safe'
+        if clicked == btn_copy:
+            return 'copy_conflicts'
+        if btn_over is not None and clicked == btn_over:
+            return 'overwrite_matched'
+        return None
+
+    def _sync_builtin_presets(self, preset_combo, table):
+        """手动同步内置预设（无损合并 / 冲突另存副本）"""
+        entity_mgr = EntityConfigManager()
+        preview, builtin_ver, err = entity_mgr.preview_builtin_preset_diff()
+        if err or preview is None:
+            QMessageBox.warning(self, '同步内置预设', err or '无法读取内置预设')
+            return
+
+        if not preview['changed'] and not preview['conflicts']:
+            QMessageBox.information(
+                self, '同步内置预设',
+                f'当前本地预设已包含内置版本（v{builtin_ver}）的全部预设与代码，无需更新。')
+            return
+
+        mode = self._choose_preset_merge_mode(
+            f'同步内置预设（v{builtin_ver}）', preview, allow_overwrite=True)
+        if not mode:
+            return
+
+        report = entity_mgr.merge_builtin_presets(mode=mode, force=True)
+        if not report.get('saved', True):
+            QMessageBox.critical(
+                self, '同步失败',
+                f'保存合并后的预设失败：\n{report.get("error", "")}')
+            return
+
+        self._refresh_preset_combo_and_table(entity_mgr, preset_combo, table)
+        QMessageBox.information(
+            self, '同步完成',
+            f'内置预设（v{builtin_ver}）同步完成：\n\n'
+            f'{self._format_merge_report(report)}')
+
+    def _export_presets_bundle(self):
+        """导出全部发运预设为标准 JSON 预设包"""
+        from PyQt5.QtWidgets import QFileDialog
+        from utils.helpers import ensure_suffix
+
+        file_path, _ = QFileDialog.getSaveFileName(
+            self, '导出发运预设包', 'shipping_presets.json', 'JSON文件 (*.json)'
+        )
+        if not file_path:
+            return
+        try:
+            file_path = ensure_suffix(file_path, '.json')
+        except ValueError as e:
+            QMessageBox.warning(self, '路径无效', str(e))
+            return
+
+        entity_mgr = EntityConfigManager()
+        if entity_mgr.export_presets_bundle(file_path):
+            QMessageBox.information(
+                self, '导出成功',
+                f'已将全部发运预设导出到：\n{file_path}\n\n'
+                '可将此文件发给同事，通过“导入预设包（合并）”无损升级。')
+        else:
+            QMessageBox.critical(self, '导出失败', entity_mgr.last_error or '导出预设包失败！')
+
+    def _import_presets_bundle(self, preset_combo, table):
+        """导入外部预设包并无损合并到本地预设"""
+        from PyQt5.QtWidgets import QFileDialog
+
+        file_path, _ = QFileDialog.getOpenFileName(
+            self, '导入发运预设包（合并）', '', 'JSON文件 (*.json);;所有文件 (*)'
+        )
+        if not file_path:
+            return
+
+        entity_mgr = EntityConfigManager()
+        preview, err = entity_mgr.preview_import_presets_bundle(file_path)
+        if err or preview is None:
+            QMessageBox.warning(self, '导入失败', err or '无法读取预设包文件')
+            return
+
+        if not preview['changed'] and not preview['conflicts']:
+            QMessageBox.information(
+                self, '导入预设包',
+                '该预设包中的所有预设与代码在本地均已存在且一致，无需合并。')
+            return
+
+        mode = self._choose_preset_merge_mode(
+            '导入预设包（合并）', preview, allow_overwrite=True)
+        if not mode:
+            return
+
+        ok, report, err = entity_mgr.import_presets_bundle(file_path, mode=mode)
+        if not ok:
+            QMessageBox.critical(self, '导入失败', err or '导入预设包失败！')
+            return
+
+        self._refresh_preset_combo_and_table(entity_mgr, preset_combo, table)
+        QMessageBox.information(
+            self, '合并导入成功',
+            f'预设包已合并完成：\n\n{self._format_merge_report(report)}')
 
     def _move_entity_row(self, table, direction):
         """移动表格行"""

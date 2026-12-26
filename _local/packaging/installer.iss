@@ -30,6 +30,8 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 PrivilegesRequired=admin
+; 允许无管理员权限的用户在安装向导中选择“仅为我安装”（装入用户目录，无需提权）
+PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 Uninstallable=yes
@@ -39,10 +41,12 @@ CloseApplications=yes
 UsePreviousAppDir=yes
 
 [Files]
-; 仅排除运行期日志；根目录 config 由构建流程在编译前清理，
-; _internal\config 为出厂配置必须保留（不可用 config\* 排除，会误伤 _internal\config）
+; 仅排除运行期日志与锁文件；根目录 config/progress 由构建流程在编译前清理并强校验不存在，
+; _internal\config 为只读出厂种子必须保留（不可用 config\* 排除，会误伤 _internal\config）。
+; 安装/覆盖升级只更新程序文件与出厂种子，绝不覆盖用户数据目录（%APPDATA%\ShippingOrderGenerator）
+; 及任何已有本地发运配置。
 Source: "{#SourceDir}\*"; DestDir: "{app}"; \
-  Excludes: "error.log"; \
+  Excludes: "error.log,app.lock"; \
   Flags: ignoreversion recursesubdirs createallsubdirs
 ; 用户文档：使用说明、配置说明、更新日志、README 随安装包提供
 Source: "..\..\docs\使用说明.md"; DestDir: "{app}\docs"; Flags: ignoreversion
@@ -64,3 +68,21 @@ Filename: "{app}\{#AppExeName}"; Description: "运行 {#AppName}"; \
 ; 安装完成后可选查看使用说明（默认不勾选）
 Filename: "{win}\notepad.exe"; Parameters: """{app}\docs\使用说明.md"""; \
   Description: "查看使用说明"; Flags: postinstall nowait skipifsilent unchecked
+
+[UninstallDelete]
+; 仅清理安装器写入的 installed.flag 标记，绝不删除用户数据目录或额外文件
+Type: files; Name: "{app}\installed.flag"
+
+[Code]
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  FlagFile: String;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    // 写入安装版标记：程序据此始终将用户数据（config/progress/app.lock/error.log）
+    // 存于 %APPDATA%\ShippingOrderGenerator，避免管理员/普通用户数据分裂与权限问题。
+    FlagFile := ExpandConstant('{app}\installed.flag');
+    SaveStringToFile(FlagFile, 'installed=1' + #13#10, False);
+  end;
+end;

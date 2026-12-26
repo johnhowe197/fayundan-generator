@@ -125,6 +125,340 @@ class EntityConfigManager:
         seed_file_from_bundle(bundle_config / 'entity_definition.json', self._entity_file)
         seed_file_from_bundle(bundle_config / 'shipping_presets.json', self._preset_file)
 
+    @staticmethod
+    def _normalize_preset_entities(raw_entities) -> Optional[Dict[str, str]]:
+        """校验并规范化单个预设的 entities 映射 {code: name}。
+
+        返回规范化后的字典（含锁定代码保护），结构非法时返回 None。
+        """
+        if not isinstance(raw_entities, dict):
+            return None
+        cleaned: Dict[str, str] = {}
+        for raw_code, raw_name in raw_entities.items():
+            if raw_code is None:
+                continue
+            code = str(raw_code).strip()
+            if not code or '-' in code:
+                continue
+            if code.isdigit() and len(code) == 1:
+                code = code.zfill(2)
+            name = '' if raw_name is None else str(raw_name).strip()
+            cleaned[code] = name
+        return EntityConfigManager._ensure_locked_codes(cleaned)
+
+    @staticmethod
+    def _unique_copy_name(base_name: str, suffix: str, existing: set) -> str:
+        """为冲突预设生成不重名的副本名称，如 '转载机发运(内置2.8.2)'"""
+        tag = suffix.strip() or '新版'
+        candidate = f'{base_name}({tag})'
+        if candidate not in existing:
+            return candidate
+        idx = 2
+        while f'{base_name}({tag}-{idx})' in existing:
+            idx += 1
+        return f'{base_name}({tag}-{idx})'
+
+    @staticmethod
+    def merge_presets_data(
+        local_config: Dict,
+        incoming_config: Dict,
+        *,
+        mode: str = 'safe',
+        copy_suffix: str = '新版',
+    ) -> Tuple[Dict, Dict]:
+        """纯函数：将 incoming 预设包合并到 local 预设配置中。
+
+        Args:
+            local_config: 本地现有 shipping_presets.json 数据
+            incoming_config: 待合入的预设包（出厂新版或外部导入）
+            mode:
+                - 'safe'：无损合并——合入新增预设、补齐同名预设缺失/空名称代码；
+                  同名同代码名称冲突时严格保留本地修改，绝不覆盖。
+                - 'copy_conflicts'：新增预设直接合入；同名预设若存在代码名称冲突，
+                  不改动本地原预设，把 incoming 预设另存为副本（如 '名称(内置2.8.2)'）。
+                - 'overwrite_matched'：新增预设合入，同名预设以 incoming 覆盖
+                  （用户自建的其他预设不受影响）。
+            copy_suffix: copy_conflicts 模式下的副本后缀文案
+
+        Returns:
+            (merged_config, report)
+        """
+        if mode not in ('safe', 'copy_conflicts', 'overwrite_matched'):
+            raise ValueError(f'不支持的预设合并模式: {mode}')
+
+        merged = {
+            k: v for k, v in (local_config or {}).items()
+            if k != 'presets'
+        }
+        local_presets_raw = (local_config or {}).get('presets') or {}
+        merged_presets: Dict[str, Dict] = {}
+        for pname, pdata in local_presets_raw.items():
+            if isinstance(pdata, dict):
+                merged_presets[pname] = {
+                    **pdata,
+                    'entities': dict(pdata.get('entities') or {}),
+                }
+        merged['presets'] = merged_presets
+
+        report = {
+            'added_presets': [],
+            'updated_presets': {},      # {preset_name: [added_or_filled_codes]}
+            'copied_presets': {},       # {preset_name: copy_name}
+            'overwritten_presets': [],
+            'conflicts': [],            # [{preset, code, local_name, incoming_name}]
+            'changed': False,
+        }
+
+        incoming_presets = (incoming_config or {}).get('presets') or {}
+        if not isinstance(incoming_presets, dict):
+            return merged, report
+
+        locked_defaults = EntityConfigManager._get_locked_entities()
+
+        for pname, pdata in incoming_presets.items():
+            if not isinstance(pname, str) or not pname.strip() or not isinstance(pdata, dict):
+                continue
+            pname = pname.strip()
+            inc_entities = EntityConfigManager._normalize_preset_entities(
+                pdata.get('entities'))
+            if inc_entities is None:
+                continue
+            inc_desc = str(pdata.get('description') or f'{pname}配置')
+
+            if pname not in merged_presets:
+                merged_presets[pname] = {
+                    'description': inc_desc,
+                    'entities': inc_entities,
+                }
+                report['added_presets'].append(pname)
+                report['changed'] = True
+                continue
+
+            # 同名预设：分析缺失代码与名称冲突
+            local_entry = merged_presets[pname]
+            local_entities = dict(local_entry.get('entities') or {})
+            added_codes = []
+            preset_conflicts = []
+
+            for code, inc_name in inc_entities.items():
+                if code in EntityConfigManager.LOCKED_CODES:
+                    # 锁定代码始终保持系统默认名
+                    expected = locked_defaults[code]
+                    if local_entities.get(code) != expected:
+                        local_entities[code] = expected
+                        added_codes.append(code)
+                    continue
+
+                if code not in local_entities:
+                    local_entities[code] = inc_name
+                    added_codes.append(code)
+                else:
+                    loc_name = str(local_entities.get(code) or '').strip()
+                    if not loc_name and inc_name:
+                        local_entities[code] = inc_name
+                        added_codes.append(code)
+                    elif inc_name and loc_name != inc_name:
+                        preset_conflicts.append({
+                            'preset': pname,
+                            'code': code,
+                            'local_name': loc_name,
+                            'incoming_name': inc_name,
+                        })
+
+            if mode == 'overwrite_matched':
+                if local_entry.get('entities') != inc_entities or local_entry.get('description') != inc_desc:
+                    merged_presets[pname] = {
+                        'description': inc_desc,
+                        'entities': inc_entities,
+                    }
+                    report['overwritten_presets'].append(pname)
+                    report['changed'] = True
+                report['conflicts'].extend(preset_conflicts)
+            elif mode == 'copy_conflicts' and preset_conflicts:
+                # 存在名称冲突：不动原预设，把 incoming 另存为独立副本
+                copy_name = EntityConfigManager._unique_copy_name(
+                    pname, copy_suffix, set(merged_presets.keys()))
+                merged_presets[copy_name] = {
+                    'description': f'{inc_desc}（同步副本）',
+                    'entities': inc_entities,
+                }
+                report['copied_presets'][pname] = copy_name
+                report['conflicts'].extend(preset_conflicts)
+                report['changed'] = True
+            else:
+                # safe（或 copy_conflicts 但无冲突）：只补齐缺失/空名代码，绝不覆盖已有名称
+                if added_codes:
+                    local_entry['entities'] = local_entities
+                    report['updated_presets'][pname] = added_codes
+                    report['changed'] = True
+                report['conflicts'].extend(preset_conflicts)
+
+        # 保留用户原有的 current_preset；仅当为空或不存在时才回退
+        cur = str(merged.get('current_preset') or '')
+        if not cur or (merged_presets and cur not in merged_presets):
+            inc_cur = str((incoming_config or {}).get('current_preset') or '')
+            if inc_cur in merged_presets:
+                merged['current_preset'] = inc_cur
+            elif merged_presets:
+                merged['current_preset'] = next(iter(merged_presets))
+
+        return merged, report
+
+    def get_bundle_presets_file(self) -> Path:
+        """获取随安装包打包的只读出厂预设文件路径"""
+        from utils.helpers import get_bundle_dir
+        return get_bundle_dir() / 'config' / 'shipping_presets.json'
+
+    def _load_presets_source_file(self, path: Path) -> Tuple[Optional[Dict], str]:
+        """读取外部或出厂预设包文件并校验结构"""
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+        except Exception as e:
+            return None, f'读取预设文件失败：{e}'
+        if not isinstance(data, dict) or not isinstance(data.get('presets'), dict):
+            return None, '预设文件格式不正确（顶层必须是包含 "presets" 字典的 JSON 对象）'
+        return data, ''
+
+    def preview_builtin_preset_diff(self) -> Tuple[Optional[Dict], str, str]:
+        """预检出厂内置预设与本地预设的差异（不写盘）。
+
+        Returns:
+            (report_or_None, builtin_version, error_msg)
+        """
+        bundle_file = self.get_bundle_presets_file()
+        if not bundle_file.exists():
+            return None, '', f'未找到内置预设文件：{bundle_file}'
+        incoming, err = self._load_presets_source_file(bundle_file)
+        if err or incoming is None:
+            return None, '', err
+        from version import APP_VERSION
+        builtin_ver = str(incoming.get('builtin_version') or APP_VERSION)
+        local = self.load_presets()
+        _, report = self.merge_presets_data(local, incoming, mode='safe')
+        return report, builtin_ver, ''
+
+    def merge_builtin_presets(
+        self,
+        *,
+        mode: str = 'safe',
+        force: bool = False,
+    ) -> Dict:
+        """将出厂内置预设无损合并到用户可写目录的 shipping_presets.json。
+
+        Args:
+            mode: 'safe' | 'copy_conflicts' | 'overwrite_matched'
+            force: False 时按 builtin_version 门控，同一版本只自动合并一次
+                   （避免把用户主动删掉的预设反复塞回）；True 时由用户手动触发立即执行。
+
+        Returns:
+            合并报告字典（含 skipped / builtin_version / saved 等字段）
+        """
+        empty_report = {
+            'added_presets': [],
+            'updated_presets': {},
+            'copied_presets': {},
+            'overwritten_presets': [],
+            'conflicts': [],
+            'changed': False,
+            'skipped': True,
+            'builtin_version': '',
+            'saved': True,
+            'error': '',
+        }
+        bundle_file = self.get_bundle_presets_file()
+        if not bundle_file.exists():
+            return empty_report
+        try:
+            if self._preset_file.exists() and bundle_file.resolve() == self._preset_file.resolve():
+                # 开发环境或源/目标同一文件，不自合并
+                return empty_report
+        except OSError:
+            pass
+
+        incoming, err = self._load_presets_source_file(bundle_file)
+        if err or incoming is None:
+            empty_report['error'] = err
+            return empty_report
+
+        from version import APP_VERSION
+        builtin_ver = str(incoming.get('builtin_version') or APP_VERSION)
+        local = self.load_presets()
+        if self.last_load_error:
+            # 本地文件刚因损坏回退，不在此处静默覆盖，留给用户处理
+            empty_report['error'] = self.last_load_error
+            return empty_report
+
+        last_merged_ver = str(local.get('merged_builtin_version') or '')
+        if not force and last_merged_ver == builtin_ver:
+            empty_report['builtin_version'] = builtin_ver
+            return empty_report
+
+        merged, report = self.merge_presets_data(
+            local,
+            incoming,
+            mode=mode,
+            copy_suffix=f'内置{builtin_ver}',
+        )
+        merged['merged_builtin_version'] = builtin_ver
+        report['skipped'] = False
+        report['builtin_version'] = builtin_ver
+
+        need_write = report['changed'] or (last_merged_ver != builtin_ver)
+        if need_write:
+            ok = self.save_presets(merged)
+            report['saved'] = ok
+            report['error'] = '' if ok else self.last_error
+        else:
+            report['saved'] = True
+            report['error'] = ''
+        return report
+
+    def export_presets_bundle(self, file_path: Path) -> bool:
+        """导出当前全部预设为标准 JSON 预设包（可供团队共享与合并升级）"""
+        target = Path(file_path)
+        try:
+            config = self.load_presets()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp_file = target.with_name(target.name + '.tmp')
+            with open(tmp_file, 'w', encoding='utf-8') as f:
+                json.dump(config, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_file, target)
+            self.last_error = ''
+            return True
+        except Exception as e:
+            self.last_error = f'导出预设包失败：{e}'
+            logging.error(self.last_error)
+            return False
+
+    def preview_import_presets_bundle(self, file_path: Path) -> Tuple[Optional[Dict], str]:
+        """预检外部预设包与本地预设的合并差异（不写盘）"""
+        incoming, err = self._load_presets_source_file(Path(file_path))
+        if err or incoming is None:
+            return None, err
+        local = self.load_presets()
+        _, report = self.merge_presets_data(local, incoming, mode='safe')
+        return report, ''
+
+    def import_presets_bundle(
+        self,
+        file_path: Path,
+        *,
+        mode: str = 'safe',
+        copy_suffix: str = '导入',
+    ) -> Tuple[bool, Dict, str]:
+        """导入外部预设包并按指定模式合并到本地 shipping_presets.json"""
+        incoming, err = self._load_presets_source_file(Path(file_path))
+        if err or incoming is None:
+            return False, {}, err
+        local = self.load_presets()
+        merged, report = self.merge_presets_data(
+            local, incoming, mode=mode, copy_suffix=copy_suffix)
+        if report['changed']:
+            if not self.save_presets(merged):
+                return False, report, self.last_error
+        return True, report, ''
+
     # ========== 静态方法：统一数据访问接口 ==========
 
     @staticmethod

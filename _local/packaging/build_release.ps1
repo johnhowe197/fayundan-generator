@@ -70,16 +70,36 @@ function Sign-File($path) {
 }
 
 $dist = Join-Path $root 'dist'
-$onedirExe = Join-Path $dist "ShippingOrderGenerator${version}\ShippingOrderGenerator${version}.exe"
+$onedirDir = Join-Path $dist "ShippingOrderGenerator${version}"
+$onedirExe = Join-Path $onedirDir "ShippingOrderGenerator${version}.exe"
 $setup = Join-Path $dist "installer\发运单生成器-${version}-setup.exe"
 
 Step "构建 onedir"
 & $Python -m PyInstaller --noconfirm $onedirSpec
 if ($LASTEXITCODE -ne 0) { Fail "onedir 构建失败" }
 
-# 清理 dist 根运行期残留（保险）
-foreach ($p in @((Join-Path $dist 'config'), (Join-Path $dist 'error.log'))) {
+# 清理 onedir 根与 dist 根运行期残留（绝不触碰 _internal\config 出厂种子），
+# 防止测试运行产生的 config/progress 混入安装包并覆盖用户已有配置
+$runtimeArtifacts = @(
+    (Join-Path $onedirDir 'config'),
+    (Join-Path $onedirDir 'progress'),
+    (Join-Path $onedirDir 'error.log'),
+    (Join-Path $onedirDir 'app.lock'),
+    (Join-Path $dist 'config'),
+    (Join-Path $dist 'error.log')
+)
+foreach ($p in $runtimeArtifacts) {
     if (Test-Path $p) { Remove-Item $p -Recurse -Force }
+}
+
+# 构建安装包前强校验：根级运行期 config/progress 必须不存在，杜绝覆盖用户配置
+foreach ($forbidden in @((Join-Path $onedirDir 'config'), (Join-Path $onedirDir 'progress'))) {
+    if (Test-Path $forbidden) {
+        Fail "onedir 根目录残留运行期数据，已中止打包以防覆盖用户配置：$forbidden"
+    }
+}
+if (-not (Test-Path (Join-Path $onedirDir '_internal\config\entity_definition.json'))) {
+    Fail "缺少出厂配置种子：_internal\config\entity_definition.json"
 }
 
 Sign-File $onedirExe

@@ -76,5 +76,6 @@
       "entities": {}
     }
   },
-  "current_preset": "转载机发运"
+  "current_preset": "转载机发运",
+  "builtin_version": "2.8.2"
 }

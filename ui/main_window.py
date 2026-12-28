@@ -8,6 +8,7 @@
 - 状态栏
 """
 
+import os
 import sys
 from contextlib import contextmanager
 from PyQt5.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -17,8 +18,10 @@ from PyQt5.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                              QHeaderView, QDialog, QDialogButtonBox,
                              QFormLayout, QLabel, QLineEdit, QComboBox,
                              QMenu, QAction, QInputDialog, QApplication)
-from PyQt5.QtCore import Qt, QSize, QEvent
+from PyQt5.QtCore import Qt, QSize, QEvent, QTimer
 from PyQt5.QtGui import QIcon, QFont, QColor, QTextOption
+
+from version import APP_VERSION
 
 from models.bom_node import BOMNode, ExpandStatus, get_entity_name, update_entity_name_map
 from core.tree_builder import TreeBuilder
@@ -124,7 +127,12 @@ class MainWindow(QMainWindow, TreeMixin, ConfigMixin, BatchMixin,
         # 旧值 5 太浅：事故（如误粘贴导致树塌缩）后用户尝试自救的每一步操作
         # 都会把事故前的快照挤出栈外，导致撤销永远回不到事故前状态。
         self._max_undo = 30
+        self._update_check_thread = None
+        self._latest_update_result = None
         self.init_ui()
+        # 启动后延迟 3 秒静默检查更新（无头测试环境跳过，避免离线单测发起网络请求）
+        if os.environ.get('QT_QPA_PLATFORM', '').lower() != 'offscreen':
+            QTimer.singleShot(3000, self._schedule_silent_update_check)
 
     @contextmanager
     def _busy(self, message):
@@ -508,6 +516,13 @@ class MainWindow(QMainWindow, TreeMixin, ConfigMixin, BatchMixin,
 
         progress_layout.addStretch()
 
+        self.btn_check_update = QPushButton(f'🔄 检查更新 (v{APP_VERSION})')
+        self.btn_check_update.setMinimumHeight(25)
+        self.btn_check_update.setStyleSheet('font-size: 11px; padding: 2px 8px;')
+        self.btn_check_update.setToolTip('检查在线新版本（清单走 johnhowe.online，安装包走 GitHub Releases）')
+        self.btn_check_update.clicked.connect(self.check_for_updates)
+        progress_layout.addWidget(self.btn_check_update)
+
         parent_layout.addLayout(progress_layout)
 
         # 忙碌状态需禁用的数据操作按钮（防耗时操作期间重复点击）
@@ -786,3 +801,77 @@ class MainWindow(QMainWindow, TreeMixin, ConfigMixin, BatchMixin,
         add_action = menu.addAction('添加物料行')
         add_action.triggered.connect(self.add_material_row)
         menu.exec_(self.tree_widget.mapToGlobal(pos))
+
+    def _schedule_silent_update_check(self):
+        """按用户偏好启动后台静默检查更新"""
+        try:
+            from core.updater import load_update_state
+            from ui.update_dialog import UpdateCheckThread
+            if not load_update_state().auto_check:
+                return
+            if self._update_check_thread and self._update_check_thread.isRunning():
+                return
+            self._update_check_thread = UpdateCheckThread(ignore_skipped=False, parent=self)
+            self._update_check_thread.check_finished.connect(self._on_silent_update_checked)
+            self._update_check_thread.start()
+        except Exception:
+            pass
+
+    def _on_silent_update_checked(self, result):
+        """静默检查回调：仅在有未跳过的新版本时高亮按钮并弹窗提示"""
+        if result is None or result.error or not result.has_update or result.manifest is None:
+            return
+        self._latest_update_result = result
+        new_ver = result.manifest.version
+        self.btn_check_update.setText(f'⬆ 新版本 v{new_ver}')
+        self.btn_check_update.setStyleSheet(
+            'background-color: #2563eb; color: white; font-size: 11px; '
+            'font-weight: bold; padding: 2px 10px; border-radius: 3px;'
+        )
+        if not result.skipped:
+            from ui.update_dialog import UpdateDialog
+            dlg = UpdateDialog(
+                self,
+                initial_result=result,
+                prepare_for_exit=self._prepare_for_update_exit,
+            )
+            dlg.exec_()
+
+    def _prepare_for_update_exit(self) -> bool:
+        """升级启动安装器前的未保存数据保护
+
+        Returns:
+            True 表示可以安全退出主程序并启动安装器；False 表示取消退出。
+        """
+        if not self._dirty:
+            return True
+        msg = QMessageBox(self)
+        msg.setWindowTitle('升级前保存确认')
+        msg.setText('当前有未保存的发运配置修改，升级需要退出程序。\n是否先保存当前工作进度？')
+        msg.setIcon(QMessageBox.Question)
+        btn_save = msg.addButton('保存并升级', QMessageBox.AcceptRole)
+        btn_discard = msg.addButton('不保存直接升级', QMessageBox.RejectRole)
+        btn_cancel = msg.addButton('取消升级', QMessageBox.NoRole)
+        msg.setDefaultButton(btn_save)
+        msg.setEscapeButton(btn_cancel)
+        msg.exec_()
+        clicked = msg.clickedButton()
+        if clicked == btn_save:
+            if self.save_progress():
+                self._dirty = False
+                return True
+            return False
+        if clicked == btn_discard:
+            self._dirty = False
+            return True
+        return False
+
+    def check_for_updates(self):
+        """打开在线更新弹窗"""
+        from ui.update_dialog import UpdateDialog
+        dlg = UpdateDialog(
+            self,
+            initial_result=None,
+            prepare_for_exit=self._prepare_for_update_exit,
+        )
+        dlg.exec_()

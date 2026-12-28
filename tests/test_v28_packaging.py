@@ -183,7 +183,7 @@ from version import APP_VERSION, APP_NAME
 
 spec_dir = ROOT / '_local' / 'packaging'
 onefile_spec = spec_dir / '发运单生成器v2.6.0.spec'
-onedir_spec = spec_dir / '发运单生成器v2.8.3-onedir.spec'
+onedir_spec = spec_dir / '发运单生成器v2.8.4-onedir.spec'
 
 for spec_path in (onefile_spec, onedir_spec):
     try:
@@ -201,9 +201,10 @@ check('D3 onedir spec EXE 不内嵌二进制',
       'exclude_binaries=True' in onedir_src)
 check('D4 onedir spec 无控制台', 'console=False' in onedir_src)
 check('D5 onedir spec 打包出厂 config', "'config'" in onedir_src)
-check('D6 onedir spec 版本读取 version.py',
+check('D6 onedir spec 版本读取 version.py 且主程序名固定',
       "version.py" in onedir_src
-      and f'ShippingOrderGenerator{{VERSION}}' in onedir_src)
+      and "name='ShippingOrderGenerator'" in onedir_src
+      and "name=f'ShippingOrderGenerator{VERSION}'" in onedir_src)
 
 onefile_src = onefile_spec.read_text(encoding='utf-8')
 check('D7 onefile spec 仍将 a.datas 交给 EXE', 'a.datas' in onefile_src)
@@ -232,23 +233,27 @@ m = re.search(r'#define AppVersion\s+"([^"]+)"', iss_src)
 iss_version = m.group(1) if m else ''
 check('E8 iss 默认版本与 version.py 一致',
       iss_version == APP_VERSION, f'{iss_version!r} vs {APP_VERSION!r}')
-check('E9 iss 源目录与 onedir 产物名一致',
+check('E9 iss 源目录与 onedir 产物名一致且主程序名固定',
       'dist\\ShippingOrderGenerator" + AppVersion' in iss_src
-      and 'AppExeName "ShippingOrderGenerator" + AppVersion' in iss_src)
+      and 'AppExeName "ShippingOrderGenerator.exe"' in iss_src)
+check('E10 iss 升级清理旧带版本号主程序并支持静默重启',
+      '[InstallDelete]' in iss_src
+      and 'ShippingOrderGenerator2.*.exe' in iss_src
+      and 'ShouldLaunchAfterSilentUpdate' in iss_src)
 
 
 # ==================== F. 版本唯一来源 ====================
 print()
 print("== F. 版本唯一来源一致性 ==")
 
-check('F1 version.py 版本为 2.8.3', APP_VERSION == '2.8.3', APP_VERSION)
+check('F1 version.py 版本为 2.8.4', APP_VERSION == '2.8.4', APP_VERSION)
 check('F2 version.py 应用名', APP_NAME == '发运单生成器', APP_NAME)
 check('F3 main.py 使用 APP_VERSION',
       'app.setApplicationVersion(APP_VERSION)' in main_src)
 changelog_src = (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8')
-check('F4 CHANGELOG 含 v2.8.3 条目', '## v2.8.3' in changelog_src)
+check('F4 CHANGELOG 含 v2.8.4 条目', '## v2.8.4' in changelog_src)
 readme_src = (ROOT / 'README.md').read_text(encoding='utf-8')
-check('F5 README 当前版本为 2.8.3', 'v2.8.3' in readme_src)
+check('F5 README 当前版本为 2.8.4', 'v2.8.4' in readme_src)
 
 
 # ==================== G. 安装版数据隔离、防脑裂与防覆盖 ====================

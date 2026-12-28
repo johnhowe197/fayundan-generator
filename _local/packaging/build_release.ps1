@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     发运单生成器 一键打包（安装包版）：onedir 构建 → 签主 EXE → Inno Setup 安装包 → 签 setup。
 .DESCRIPTION
@@ -42,7 +42,8 @@ $isccCandidates = @(
 $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) { Fail "找不到 ISCC.exe（请安装 Inno Setup）" }
 
-$signtool = (Get-Command signtool -ErrorAction SilentlyContinue).Source
+$signtoolCmd = Get-Command signtool -ErrorAction SilentlyContinue
+$signtool = if ($signtoolCmd) { $signtoolCmd.Source } else { $null }
 if (-not $signtool) {
     $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\x64' -Filter signtool.exe -ErrorAction SilentlyContinue |
         Select-Object -First 1 -ExpandProperty FullName
@@ -71,7 +72,7 @@ function Sign-File($path) {
 
 $dist = Join-Path $root 'dist'
 $onedirDir = Join-Path $dist "ShippingOrderGenerator${version}"
-$onedirExe = Join-Path $onedirDir "ShippingOrderGenerator${version}.exe"
+$onedirExe = Join-Path $onedirDir "ShippingOrderGenerator.exe"
 $setup = Join-Path $dist "installer\ShippingOrderGenerator-${version}-setup.exe"
 
 Step "构建 onedir"

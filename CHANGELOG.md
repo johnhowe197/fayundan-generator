@@ -1,5 +1,19 @@
 # 更新日志
 
+## v2.8.4 (2026-12-28)
+
+新增在线检查更新与一键静默覆盖升级，规范固定主程序名与旧版主程序清理。
+
+### 新增
+- **在线检查更新与一键升级**：新增零外部依赖更新模块 `core/updater.py` 与 PyQt5 更新弹窗 `ui/update_dialog.py`。启动后延迟 3 秒后台静默检查（可在弹窗中开关），工具栏右侧新增「检查更新」按钮；更新清单托管于 `johnhowe.online`（~1 KB），安装包直连 GitHub Releases，下载前校验本地缓存复用、下载后严格校验文件大小与 SHA-256，安装版一键静默覆盖升级并自动重启，升级退出前自动检测未保存修改并提示保存。
+- **一键发布脚本**：新增 `scripts/release.ps1`（`pwsh` 7+），串联版本号校验、全量测试、onedir + Inno Setup 打包、SHA-256 计算、`latest.json` 生成、GitHub Release 发布与 `johnhowe.online` 原子推送及线上校验。
+
+### 优化
+- **固定主程序名与旧版清理**：onedir 主程序固定命名为 `ShippingOrderGenerator.exe`（任务栏固定图标升级后持续有效），`installer.iss` 新增 `[InstallDelete]` 自动清理历史带版本号的 `ShippingOrderGenerator2.*.exe`，并支持 `/SILENT /AUTOSTART=1` 原用户身份自动重启。
+
+### 测试
+- 新增 `tests/test_updater.py`（SemVer、Schema v1 校验、本地 HTTP 端到端下载/回退/缓存/防篡改/取消、安装态识别与 UI 集成）；`run_tests.py` 25 个脚本与 `pre_commit_verify.py` 101 项全部通过。
+
 ## v2.8.3 (2026-12-26)
 
 安装/启动稳定性加固、用户配置防覆盖保护、发运预设无损合并升级与 MIT 开源发布。

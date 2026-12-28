@@ -1,7 +1,7 @@
 ; 发运单生成器 Inno Setup 脚本（Inno Setup 6.3+，{autopf} 需要 6.3）
 ;
 ; 构建：
-;   iscc /DAppVersion=2.8.3 "_local\packaging\installer.iss"
+;   iscc /DAppVersion=2.8.4 "_local\packaging\installer.iss"
 ; 或直接用 Inno Setup Compiler 打开编译。
 ;
 ; 前提：先构建 onedir 产物 dist\ShippingOrderGenerator<版本>\（含 EXE 与 _internal\）。
@@ -9,9 +9,9 @@
 
 #define AppName "发运单生成器"
 #ifndef AppVersion
-  #define AppVersion "2.8.3"          ; 与 version.py 手工同步点（静态测试兜底）
+  #define AppVersion "2.8.4"          ; 与 version.py 手工同步点（静态测试兜底）
 #endif
-#define AppExeName "ShippingOrderGenerator" + AppVersion + ".exe"
+#define AppExeName "ShippingOrderGenerator.exe"
 #define SourceDir  "..\..\dist\ShippingOrderGenerator" + AppVersion
 
 [Setup]
@@ -67,15 +67,27 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "
 ; runasoriginaluser：提权安装后“立即运行”以原用户身份启动，数据与普通启动一致走 APPDATA
 Filename: "{app}\{#AppExeName}"; Description: "运行 {#AppName}"; \
   Flags: nowait postinstall skipifsilent runasoriginaluser
+; 应用内静默一键升级完成后自动重启新版（仅在 /SILENT /AUTOSTART=1 时触发）
+Filename: "{app}\{#AppExeName}"; \
+  Flags: nowait runasoriginaluser; Check: ShouldLaunchAfterSilentUpdate
 ; 安装完成后可选查看使用说明（默认不勾选）
 Filename: "{win}\notepad.exe"; Parameters: """{app}\docs\使用说明.md"""; \
   Description: "查看使用说明"; Flags: postinstall nowait skipifsilent unchecked
+
+[InstallDelete]
+; 覆盖升级时清理历史带版本号的旧主程序（如 ShippingOrderGenerator2.8.3.exe）
+Type: files; Name: "{app}\ShippingOrderGenerator2.*.exe"
 
 [UninstallDelete]
 ; 仅清理安装器写入的 installed.flag 标记，绝不删除用户数据目录或额外文件
 Type: files; Name: "{app}\installed.flag"
 
 [Code]
+function ShouldLaunchAfterSilentUpdate: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:AUTOSTART|0}') = '1');
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   FlagFile: String;

@@ -11,6 +11,7 @@
 - **发运配置**：在树节点上配置发运主体、发运方式等信息
 - **自动计算**：递归计算最终数量，三重聚合
 - **数据导出**：导出格式化的Excel发运单
+- **在线升级**：支持启动静默检查更新与一键静默覆盖升级（`johnhowe.online` 清单 + GitHub Releases 安装包，SHA-256 校验与未保存进度保护）
 
 ### 解决的问题
 
@@ -55,7 +56,8 @@
 │   ├── progress_mixin.py      # 进度保存/加载
 │   ├── preview_mixin.py       # 计算、预览、导出
 │   ├── entity_mixin.py        # 发运主体定义 UI
-│   └── config_dialog.py       # 配置对话框
+│   ├── config_dialog.py       # 配置对话框
+│   └── update_dialog.py       # 在线检查更新与升级弹窗
 │
 ├── core/                      # 核心逻辑模块
 │   ├── __init__.py
@@ -66,7 +68,8 @@
 │   ├── shipping_sort.py       # 统一分组与排序规则
 │   ├── shipping_validation.py # 统一发运配置校验
 │   ├── entity_config.py       # 发运主体配置管理
-│   └── progress_config.py     # 进度文件读写
+│   ├── progress_config.py     # 进度文件读写
+│   └── updater.py             # 零依赖在线更新引擎（HTTPS/SHA-256/静默安装）
 │
 ├── models/                    # 数据模型模块
 │   ├── __init__.py
@@ -87,8 +90,11 @@
 ├── docs/                      # 文档
 │   ├── 使用说明.md            # 使用说明
 │   ├── 配置保存说明.md        # 配置文件位置与写入机制
-│   ├── 打包发布说明.md        # 打包、安装包与升级迁移说明
+│   ├── 打包发布说明.md        # 打包、安装包、在线更新与发布说明
 │   └── 待办事项.md            # 待办与遗留记录
+│
+├── scripts/                   # 自动化发布脚本
+│   └── release.ps1            # 一键测试、打包、发 GitHub Release 与推送更新清单
 │
 └── tests/                     # 自动化回归测试套件
 ```
@@ -138,8 +144,19 @@ pyinstaller "_local/packaging/发运单生成器v2.6.0.spec"
 iscc /DAppVersion=2.8.4 "_local\packaging\installer.iss"
 ```
 
-产物为 `dist/installer/ShippingOrderGenerator-2.8.4-setup.exe`。数据目录规则、升级与
-卸载说明见 [docs/打包发布说明.md](docs/打包发布说明.md)。
+产物为 `dist/installer/ShippingOrderGenerator-2.8.4-setup.exe`（内部主程序固定为 `ShippingOrderGenerator.exe`）。
+
+一键构建与正式发布（自动跑测试、打包签名、发 GitHub Release 并推送 `latest.json`）：
+
+```powershell
+# 本地预演（不推远端）
+pwsh -File .\scripts\release.ps1 -Notes "版本说明" -DryRun
+
+# 正式发布
+pwsh -File .\scripts\release.ps1 -Notes "版本说明"
+```
+
+数据目录规则、在线更新机制、升级与卸载说明见 [docs/打包发布说明.md](docs/打包发布说明.md)。
 
 ---
 
